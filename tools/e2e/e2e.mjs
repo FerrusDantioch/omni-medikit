@@ -150,18 +150,18 @@ try {
     }
     return { status: res.status, man, results };
   });
-  ok(assetCheck.status === 200 && assetCheck.man.id === '/omni-medikit/' && assetCheck.man.version === '1.3.0', 'manifest.json v1.3.0 avec id /omni-medikit/');
+  ok(assetCheck.status === 200 && assetCheck.man.id === '/omni-medikit/' && assetCheck.man.version === '1.4.0', 'manifest.json v1.4.0 avec id /omni-medikit/');
   ok(assetCheck.man.icons.some((i) => i.src === 'icons/icon-maskable-192.png' && i.purpose === 'maskable'), 'icon-maskable-192.png présente dans manifest.json');
   ok(assetCheck.results.every((r) => r.status === 200 && r.bytes > 0), 'toutes les icônes (dont apple-touch-icon et favicon.ico) répondent HTTP 200 non vides');
 
-  // Service worker actif + pré-cache omni-medikit-1.3.0
+  // Service worker actif + pré-cache omni-medikit-1.4.0
   await page.waitForFunction(() => !!(navigator.serviceWorker && navigator.serviceWorker.controller), null, { timeout: 20000 });
   ok(true, 'service worker enregistré et actif (controller présent)');
 
   const swCache = await page.evaluate(async () => {
     const keys = await caches.keys();
-    const hasCache = keys.includes('omni-medikit-1.3.0');
-    const c = await caches.open('omni-medikit-1.3.0');
+    const hasCache = keys.includes('omni-medikit-1.4.0');
+    const c = await caches.open('omni-medikit-1.4.0');
     const reqs = await c.keys();
     const urls = reqs.map((r) => new URL(r.url).pathname);
     return { hasCache, urls };
@@ -173,7 +173,7 @@ try {
     swCache.urls.some((u) => u.endsWith('/icons/apple-touch-icon.png')) &&
     swCache.urls.some((u) => u.endsWith('/index.html')) &&
     swCache.urls.some((u) => u.endsWith('/manifest.json')),
-    'pré-cache omni-medikit-1.3.0 contient tous les assets requis'
+    'pré-cache omni-medikit-1.4.0 contient tous les assets requis'
   );
 
   // Données de test + navigation des 8 vues sans [style]
@@ -188,7 +188,33 @@ try {
     const styleCount = await page.evaluate(() => document.querySelectorAll('[style]').length);
     ok(styleCount === 0, `zéro attribut [style] sur la vue ${vue}`);
   }
-  ok((await page.textContent('#version-app')) === 'v1.3.0', 'version affichée = v1.3.0 dans Réglages');
+  ok((await page.textContent('#version-app')) === 'v1.4.0', 'version affichée = v1.4.0 dans Réglages');
+
+  // Parcours E2E : création d'un traitement avec Matin + Soir et suivi par créneau
+  await page.click('button[data-vue="traitements"]');
+  await page.click('#btn-ajout-traitement');
+  await page.waitForSelector('#bloc-moments:not([hidden])');
+  await page.fill('#modal-corps input[name="name"]', 'Magnésium E2E');
+  await page.check('#modal-corps input[name="lifetime"]');
+  await page.check('#modal-corps input[name="freqType"][value="fois"]');
+  ok(await page.isHidden('#bloc-moments'), 'bloc-moments masqué pour fréquence "fois par jour"');
+  await page.check('#modal-corps input[name="freqType"][value="quotidien"]');
+  ok(await page.isVisible('#bloc-moments'), 'bloc-moments visible pour fréquence "quotidien"');
+  await page.check('#modal-corps input[name="moment-matin"]');
+  await page.check('#modal-corps input[name="moment-soir"]');
+  await page.click('#modal-valider');
+  await page.click('button[data-vue="accueil"]');
+  await page.waitForSelector('#panels button[data-action="basculer-moment"][data-moment="matin"]');
+  await page.click('#panels button[data-action="basculer-moment"][data-moment="matin"]');
+  await page.waitForSelector('#panels button[data-action="basculer-moment"][data-moment="matin"][aria-pressed="true"]', { timeout: 5000 });
+  ok((await page.getAttribute('#panels button[data-action="basculer-moment"][data-moment="matin"]', 'aria-pressed')) === 'true', 'créneau Matin coché (aria-pressed=true)');
+  await page.click('#panels button[data-action="basculer-moment"][data-moment="soir"]');
+  await page.waitForFunction(() => (document.querySelector('#panels')?.textContent || '').includes('2/2 pris'), null, { timeout: 5000 });
+  ok((await page.textContent('#panels')).includes('2/2 pris'), 'compteur 2/2 pris affiché après Matin + Soir');
+  await page.click('#panels button[data-action="basculer-moment"][data-moment="matin"]');
+  await page.waitForSelector('#panels button[data-action="basculer-moment"][data-moment="matin"][aria-pressed="false"]', { timeout: 5000 });
+  ok((await page.getAttribute('#panels button[data-action="basculer-moment"][data-moment="matin"]', 'aria-pressed')) === 'false', 'créneau Matin décoché au second clic');
+  await page.click('button[data-vue="reglages"]');
 
   // QR code sous CSP stricte
   await page.click('#btn-qr-export');
@@ -236,7 +262,7 @@ try {
   // Cache exact vérifié AVANT fallback navigate -> index.html
   const manOffline = await page.goto(BASE + '/manifest.json', { waitUntil: 'load' });
   const manOfflineJson = await manOffline.json().catch(() => null);
-  ok(manOffline.status() === 200 && manOfflineJson && manOfflineJson.name === 'Omni-MediKit' && manOfflineJson.version === '1.3.0', 'navigation hors ligne vers /manifest.json sert le cache exact (JSON 200)');
+  ok(manOffline.status() === 200 && manOfflineJson && manOfflineJson.name === 'Omni-MediKit' && manOfflineJson.version === '1.4.0', 'navigation hors ligne vers /manifest.json sert le cache exact (JSON 200)');
 
   // Sonde 503 hors ligne pour ressource non mise en cache
   await page.goto(BASE + '/', { waitUntil: 'load' });
@@ -255,5 +281,5 @@ try {
   server.close();
 }
 if (echecs) { console.error('\n' + echecs + ' échec(s) E2E'); process.exit(1); }
-console.log('\nE2E OK : 0 requête externe, CSP stricte, SW 1.3.0 isolé + 503, QR, thèmes pré-paint.');
+console.log('\nE2E OK : 0 requête externe, CSP stricte, SW 1.4.0 isolé + 503, QR, thèmes pré-paint.');
 process.exit(0);

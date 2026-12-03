@@ -157,6 +157,28 @@
   }
 
   function actionPriseHTML(t, today) {
+    const moments = L.normaliserMoments(t.frequency && t.frequency.moments);
+    if (moments.length) {
+      const dosesJour = dosesAujourdhui(t.id, today);
+      const prisParMoment = new Set(dosesJour.map((d) => d.moment).filter((m) => moments.includes(m)));
+      const prisesSansMoment = dosesJour.filter((d) => !d.moment).length;
+      const totalPrises = Math.min(moments.length, prisParMoment.size + prisesSansMoment);
+      const boutons = moments.map((m) => {
+        const pris = prisParMoment.has(m);
+        const lib = L.LIBELLES_MOMENTS[m];
+        return '<button type="button" class="petit-bouton bouton-moment' + (pris ? ' pris actif' : '') +
+          '" data-action="basculer-moment" data-id="' + esc(t.id) + '" data-moment="' + m +
+          '" aria-pressed="' + String(pris) + '">' + (pris ? '✓ ' : '') + esc(lib) + '</button>';
+      }).join('');
+      const indicateur = totalPrises >= moments.length
+        ? '<span class="statut succes">✓ ' + totalPrises + '/' + moments.length + ' pris</span>'
+        : '<span class="meta">' + totalPrises + '/' + moments.length + '</span>';
+      const annulerPrecedente = prisesSansMoment > 0
+        ? ' <button type="button" class="petit-bouton" data-action="annuler-prise" data-id="' + esc(t.id) + '">Annuler la précédente</button>'
+        : '';
+      return '<div class="prises-moments" role="group" aria-label="Créneaux de prise pour ' + esc(t.name) + '">' +
+        boutons + ' ' + indicateur + annulerPrecedente + '</div>';
+    }
     const prevu = L.dosesPrévuesParJour(t.frequency, today);
     const prises = dosesAujourdhui(t.id, today).length;
     if (prises >= prevu && prevu > 0) {
@@ -650,6 +672,7 @@
   function formTraitementHTML(t) {
     const f = t.frequency || { type: 'quotidien' };
     const jours = Array.isArray(f.jours) ? f.jours : [];
+    const moments = L.normaliserMoments(f.moments);
     return '<div class="champ" data-cle="profileId"><span>Personne</span>' + selectProfilsHtml('profileId', t.profileId || etat.profilActif, true) + '<span class="erreur" data-erreur="profileId"></span></div>' +
       '<div class="champ" data-cle="name"><span>Nom du médicament</span><input type="text" name="name" required maxlength="120" value="' + esc(t.name || '') + '"><span class="erreur" data-erreur="name"></span></div>' +
       champ('Dosage (facultatif)', '<input type="text" name="dosage" maxlength="80" placeholder="ex. 1 comprimé, 5 ml…" value="' + esc(t.dosage || '') + '">') +
@@ -668,6 +691,11 @@
       '</div>' +
       '<div id="bloc-jours"' + (f.type === 'jours' ? '' : ' hidden') + '><div class="checks">' +
       L.JOURS.map((j, i) => '<label><input type="checkbox" name="jour-' + (i + 1) + '" value="' + (i + 1) + '"' + (jours.includes(i + 1) ? ' checked' : '') + '> ' + j + '</label>').join('') +
+      '</div></div>' +
+      '<div id="bloc-moments"' + (f.type === 'fois' ? ' hidden' : '') + '>' +
+      '<p class="aide">Moments de prise (facultatif) : coche Matin, Midi et/ou Soir pour un suivi séparé chaque jour.</p>' +
+      '<div class="checks">' +
+      L.MOMENTS.map((m) => '<label><input type="checkbox" name="moment-' + m + '" value="' + m + '"' + (moments.includes(m) ? ' checked' : '') + '> ' + L.LIBELLES_MOMENTS[m] + '</label>').join('') +
       '</div></div><span class="erreur" data-erreur="frequence"></span></fieldset>' +
       champ('Note', '<textarea name="note">' + esc(t.note || '') + '</textarea>');
   }
@@ -677,8 +705,14 @@
     const majFin = () => { $('#champ-fin').hidden = f.elements['lifetime'].checked; };
     f.elements['lifetime'].addEventListener('change', majFin);
     majFin();
-    const majJours = () => { $('#bloc-jours').hidden = f.elements['freqType'].value !== 'jours'; };
-    $$('#modal-corps input[name="freqType"]').forEach((r) => r.addEventListener('change', majJours));
+    const majFrequence = () => {
+      const type = f.elements['freqType'].value;
+      $('#bloc-jours').hidden = type !== 'jours';
+      const blocMoments = $('#bloc-moments');
+      if (blocMoments) blocMoments.hidden = type === 'fois';
+    };
+    $$('#modal-corps input[name="freqType"]').forEach((r) => r.addEventListener('change', majFrequence));
+    majFrequence();
     f.elements['dureeJours'].addEventListener('change', () => {
       const debut = f.elements['startDate'].value;
       const duree = Number(f.elements['dureeJours'].value);
@@ -695,6 +729,12 @@
     if (freqType === 'fois') frequency.foisParJour = Number(f.elements['foisParJour'].value);
     if (freqType === 'jours') {
       frequency.jours = $$('#modal-corps input[name^="jour-"]:checked').map((c) => Number(c.value));
+    }
+    if (freqType === 'quotidien' || freqType === 'jours') {
+      const moments = L.normaliserMoments(
+        $$('#modal-corps input[name^="moment-"]:checked').map((c) => c.value)
+      );
+      if (moments.length) frequency.moments = moments;
     }
     const lifetime = f.elements['lifetime'].checked;
     const t = {
@@ -804,11 +844,13 @@
     let html = '<p class="meta">' + esc(t.name) + ' — ' + esc(nomProfil(t.profileId)) + '</p>';
     if (!doses.length) html += '<p class="vide">Aucune prise enregistrée pour ce traitement.</p>';
     else {
-      html += '<div class="liste">' + doses.map((d) =>
-        '<div class="med"><div><div class="nom">' + L.formaterDate(d.date) + ' à ' + esc(d.time || '') + '</div>' +
-        (d.note ? '<div class="detail">' + esc(d.note) + '</div>' : '') + '</div>' +
-        '<button type="button" class="petit-bouton danger" data-action="del-dose" data-id="' + esc(d.id) + '">Supprimer</button></div>'
-      ).join('') + '</div>';
+      html += '<div class="liste">' + doses.map((d) => {
+        const libMoment = d.moment ? (L.LIBELLES_MOMENTS[d.moment] || d.moment) : '';
+        return '<div class="med"><div><div class="nom">' + L.formaterDate(d.date) + ' à ' + esc(d.time || '') +
+          (libMoment ? ' <span class="statut jour">' + esc(libMoment) + '</span>' : '') + '</div>' +
+          (d.note ? '<div class="detail">' + esc(d.note) + '</div>' : '') + '</div>' +
+          '<button type="button" class="petit-bouton danger" data-action="del-dose" data-id="' + esc(d.id) + '">Supprimer</button></div>';
+      }).join('') + '</div>';
     }
     ouvrirModal('Historique — ' + t.name, html, null);
     $('#modal-valider').hidden = true;
@@ -831,9 +873,47 @@
     toast('Prise enregistrée : ' + t.name + ' (' + (prises + 1) + '/' + prevu + ')');
   }
 
+  async function basculerPriseMoment(id, moment) {
+    const t = etat.treatments.find((x) => x.id === id);
+    if (!t || !L.MOMENTS.includes(moment)) return;
+    const today = L.aujourdhui();
+    const existantes = dosesAujourdhui(id, today)
+      .filter((d) => d.moment === moment)
+      .sort((a, b) => (b.takenAt || '').localeCompare(a.takenAt || ''));
+    const lib = L.LIBELLES_MOMENTS[moment];
+    if (existantes.length) {
+      await DB.supprimer('doses', existantes[0].id);
+      await chargerDonnees();
+      renderTout();
+      toast('Prise annulée : ' + t.name + ' (' + lib + ').');
+      return;
+    }
+    await DB.put('doses', {
+      id: L.uuid(), treatmentId: id, profileId: t.profileId,
+      date: today, time: heureActuelle(), takenAt: new Date().toISOString(),
+      moment: moment, note: ''
+    });
+    await chargerDonnees();
+    renderTout();
+    const prevu = L.dosesPrévuesParJour(t.frequency, today);
+    const moments = L.normaliserMoments(t.frequency && t.frequency.moments);
+    const dosesJour = dosesAujourdhui(id, today);
+    const prisCount = moments.length
+      ? new Set(dosesJour.map((d) => d.moment).filter((m) => moments.includes(m))).size + dosesJour.filter((d) => !d.moment).length
+      : dosesJour.length;
+    const total = Math.min(prevu, prisCount);
+    toast('Prise enregistrée : ' + t.name + ' — ' + lib + ' (' + total + '/' + prevu + ')');
+  }
+
   async function annulerDernierePrise(id) {
     const today = L.aujourdhui();
-    const liste = dosesAujourdhui(id, today).sort((a, b) => (b.takenAt || '').localeCompare(a.takenAt || ''));
+    const t = etat.treatments.find((x) => x.id === id);
+    const moments = L.normaliserMoments(t && t.frequency && t.frequency.moments);
+    let liste = dosesAujourdhui(id, today).sort((a, b) => (b.takenAt || '').localeCompare(a.takenAt || ''));
+    if (moments.length) {
+      const sansMoment = liste.filter((d) => !d.moment);
+      if (sansMoment.length) liste = sansMoment;
+    }
     if (!liste.length) return;
     await DB.supprimer('doses', liste[0].id);
     await chargerDonnees();
@@ -878,6 +958,9 @@
     }
     for (const dose of d.doses || []) {
       if (!dose || typeof dose.id !== 'string' || !dateOk(dose.date)) errs.push('prise invalide (' + (dose && dose.id) + ')');
+      else if (dose.moment !== undefined && dose.moment !== null && dose.moment !== '' && !L.MOMENTS.includes(dose.moment)) {
+        errs.push('moment invalide sur prise (' + dose.id + ')');
+      }
     }
     for (const s of d.settings || []) {
       if (!s || typeof s.id !== 'string') errs.push('réglage invalide');
@@ -928,6 +1011,7 @@
     try {
       if (action === 'imprimer') { window.print(); }
       else if (action === 'pris') await prendreDose(id);
+      else if (action === 'basculer-moment') await basculerPriseMoment(id, cible.dataset.moment);
       else if (action === 'annuler-prise') await annulerDernierePrise(id);
       else if (action === 'del-dose') {
         await DB.supprimer('doses', id);
@@ -1156,7 +1240,7 @@
   $('#btn-verrou').addEventListener('click', () => ouvrirModalVerrou(false));
   $('#btn-desactiver-verrou').addEventListener('click', () => ouvrirModalVerrou(true));
 
-  const VERSION_APP = '1.3.0';
+  const VERSION_APP = '1.4.0';
   let inscriptionSw = null;
   let miseAJourDemandee = false;
   let minuteurRappel = null;

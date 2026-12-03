@@ -142,6 +142,19 @@ section.vue { padding-block: 40px 64px; }
 }
 .petit-bouton:hover { border-color: var(--primaire); }
 .petit-bouton.pris { color: var(--succes); border-color: var(--succes); }
+.prises-moments { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.petit-bouton.bouton-moment {
+  color: var(--texte); background: var(--surface); border-color: var(--trait);
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+}
+.petit-bouton.bouton-moment:hover { border-color: var(--primaire); color: var(--halo); }
+.petit-bouton.bouton-moment[aria-pressed="true"],
+.petit-bouton.bouton-moment.pris.actif {
+  background: color-mix(in srgb, var(--succes) 18%, var(--surface));
+  color: var(--succes); border-color: var(--succes); font-weight: 700;
+}
+#bloc-moments { display: grid; gap: 6px; padding-top: 8px; border-top: 1px dashed var(--trait); }
+#bloc-moments .aide { color: var(--discret); font-size: .85rem; }
 .petit-bouton.urgence { color: var(--danger); border-color: var(--danger); font-weight: 700; }
 .petit-bouton.urgence:hover { background: var(--danger); color: #fff; }
 .petit-bouton.danger { color: var(--danger); border-color: var(--danger); }
@@ -285,7 +298,7 @@ footer.pied { border-top: 1px solid var(--trait); padding-block: 32px 48px; colo
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  body { transition: none; }
+  body, .petit-bouton.bouton-moment { transition: none; }
 }
 
 /* Alertes santé (allergies, crise) */

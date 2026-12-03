@@ -1,6 +1,6 @@
 # Omni-MediKit
 
-**Omni-MediKit** (v1.3.0) est une application de suivi de traitement médical, sous forme de
+**Omni-MediKit** (v1.4.0) est une application de suivi de traitement médical, sous forme de
 PWA (Progressive Web App) fonctionnant à **100 % hors ligne**, installable sur
 tablette et smartphone. Aucun backend, aucun serveur, aucune IA intégrée : toutes
 les données restent localement sur l'appareil de l'utilisateur, dans IndexedDB.
@@ -20,9 +20,11 @@ fonctionne sans aucune connexion.
   éventuelle, note libre), et mode « duo » pour afficher côte à côte le suivi de
   deux personnes sur la même page.
 - **Traitements médicamenteux** : date de début, date de fin calculée ou saisie,
-  fréquence (quotidienne, X fois par jour, jours précis de la semaine), option
-  « traitement à vie » ; suivi des prises avec historique consultable ; visibilité
-  immédiate des médicaments du jour, en cours, bientôt terminés et à vie.
+  fréquence (quotidienne, X fois par jour, jours précis de la semaine) avec
+  créneaux optionnels **Matin / Midi / Soir** pour un suivi séparé dans la vue
+  « Aujourd'hui », option « traitement à vie » ; suivi des prises avec historique
+  consultable ; visibilité immédiate des médicaments du jour, en cours, bientôt
+  terminés et à vie.
 - **Vaccins** : nom du vaccin, date de dernière injection, date de prochain
   rappel éventuelle.
 - **Contacts médicaux** : médecins et professionnels de santé, globaux ou par
@@ -85,7 +87,7 @@ fonctionne sans aucune connexion.
   dépendance serveur, **zéro dépendance réseau externe** (aucune police Google Fonts
   ni CDN tiers) et **CSP stricte** dans `index.html` (script d'initialisation de
   thème externalisé dans `js/theme-init.js`, aucun `style=` inline).
-- `manifest.json` (`"id": "/omni-medikit/"`, `"version": "1.3.0"`) + service worker
+- `manifest.json` (`"id": "/omni-medikit/"`, `"version": "1.4.0"`) + service worker
   durci (`sw.js`), stratégie **offline-first** isolée via `caches.open(CACHE)`
   (pré-cache de la coquille applicative, vérification du cache exact avant le
   fallback `navigate` vers `index.html`, réponse HTTP `503` hors ligne pour les
@@ -101,7 +103,7 @@ fonctionne sans aucune connexion.
   externe, zéro violation CSP, service worker actif, cache exact avant `navigate`,
   fallback `503` hors ligne, QR code, thèmes persistants.
 - Thèmes implémentés par **variables CSS** (`data-theme` sur `<html>`).
-- **Versionnement** : la version (`1.3.0`) figure dans le champ `version` de
+- **Versionnement** : la version (`1.4.0`) figure dans le champ `version` de
   `manifest.json`, dans la constante `VERSION` de `sw.js` (nom du cache
   `omni-medikit-<version>`) et dans `VERSION_APP` de `js/app.js` — à incrémenter
   à chaque publication pour que le bouton « Mettre à jour » fonctionne.
@@ -116,7 +118,7 @@ fonctionne sans aucune connexion.
 | `js/db.js` | Couche IndexedDB |
 | `js/logique.js` | Logique pure (dates, fréquences, statuts) |
 | `js/app.js` | Interface, navigation, formulaires, export/import |
-| `manifest.json` | Manifeste PWA (`id: "/omni-medikit/"`, v1.3.0, icônes dont maskable) |
+| `manifest.json` | Manifeste PWA (`id: "/omni-medikit/"`, v1.4.0, icônes dont maskable) |
 | `sw.js` | Service worker durci, cache isolé offline-first et fallback `503` |
 | `icons/` | Icônes de l'application (PNG dont maskable + `apple-touch-icon.png` + SVG + ICO) |
 | `.gitattributes` | Normalisation des fins de ligne LF et marquage binaire des icônes |

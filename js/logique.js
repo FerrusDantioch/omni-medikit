@@ -4,6 +4,14 @@
   const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet',
     'août', 'septembre', 'octobre', 'novembre', 'décembre'];
   const JOURS = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'];
+  const MOMENTS = ['matin', 'midi', 'soir'];
+  const LIBELLES_MOMENTS = { matin: 'Matin', midi: 'Midi', soir: 'Soir' };
+
+  function normaliserMoments(moments) {
+    if (!Array.isArray(moments)) return [];
+    const set = new Set(moments.filter((m) => typeof m === 'string' && MOMENTS.includes(m)));
+    return MOMENTS.filter((m) => set.has(m));
+  }
 
   function pad2(n) { return String(n).padStart(2, '0'); }
 
@@ -92,15 +100,20 @@
       const n = Number(frequence.foisParJour);
       return Number.isInteger(n) && n >= 1 && n <= 24 ? n : 1;
     }
-    return 1;
+    const moments = normaliserMoments(frequence.moments);
+    return moments.length > 0 ? moments.length : 1;
   }
 
   function decrireFrequence(f) {
     if (!f) return '';
-    if (f.type === 'quotidien') return '1 fois par jour, tous les jours';
+    const moments = normaliserMoments(f.moments);
+    const suffixe = moments.length ? ' — ' + moments.map((m) => LIBELLES_MOMENTS[m]).join(', ') : '';
+    if (f.type === 'quotidien') {
+      return moments.length ? 'Tous les jours' + suffixe : '1 fois par jour, tous les jours';
+    }
     if (f.type === 'fois') return (f.foisParJour || 1) + ' fois par jour';
     if (f.type === 'jours' && Array.isArray(f.jours) && f.jours.length) {
-      return 'Le ' + f.jours.slice().sort((a, b) => a - b).map(j => JOURS[j - 1]).join(', le ');
+      return 'Le ' + f.jours.slice().sort((a, b) => a - b).map(j => JOURS[j - 1]).join(', le ') + suffixe;
     }
     return 'Fréquence personnalisée';
   }
@@ -195,6 +208,8 @@
     }
     if (f.type === 'jours' && (!Array.isArray(f.jours) || !f.jours.length))
       erreurs.frequence = 'Coche au moins un jour de la semaine.';
+    if (f.moments !== undefined && (!Array.isArray(f.moments) || f.moments.some((m) => typeof m !== 'string' || !MOMENTS.includes(m))))
+      erreurs.frequence = 'Moments de prise invalides (matin, midi ou soir).';
     if (t.reminderTime && !/^([01]\d|2[0-3]):[0-5]\d$/.test(t.reminderTime))
       erreurs.reminderTime = 'Heure de rappel invalide (format HH:MM).';
     return { ok: Object.keys(erreurs).length === 0, erreurs };
@@ -219,7 +234,7 @@
   }
 
   const Logique = {
-    MOIS, JOURS,
+    MOIS, JOURS, MOMENTS, LIBELLES_MOMENTS, normaliserMoments,
     aujourdhui, estDateValide, parseDate, ajouterJours, diffJours, jourSemaine,
     formaterDate, formaterDateCourte, formaterDateHeure, nomJour, ageEnAnnees,
     estProgrammeLe, dosesPrévuesParJour, decrireFrequence, estActifLe, observance,

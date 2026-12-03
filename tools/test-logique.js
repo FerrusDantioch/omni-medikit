@@ -32,6 +32,21 @@ ok(L.estProgrammeLe({ type: 'jours', jours: [1, 3] }, '2026-03-09'), 'jours [lun
 ok(!L.estProgrammeLe({ type: 'jours', jours: [1, 3] }, '2026-03-10'), 'jours [lun,mer] : mardi non');
 ok(L.dosesPrévuesParJour({ type: 'jours', jours: [7] }, '2026-03-10') === 0, 'mardi hors jours [dim] → 0');
 ok(L.decrireFrequence({ type: 'jours', jours: [6, 1] }).includes('lundi') && L.decrireFrequence({ type: 'jours', jours: [6, 1] }).includes('samedi'), 'description jours triés');
+ok(L.decrireFrequence({ type: 'quotidien' }) === '1 fois par jour, tous les jours', 'description quotidien sans moments inchangée');
+ok(L.decrireFrequence({ type: 'jours', jours: [1, 3] }) === 'Le lundi, le mercredi', 'description jours sans moments inchangée');
+
+console.log('Moments de prise (Matin / Midi / Soir) :');
+ok(Array.isArray(L.MOMENTS) && L.MOMENTS.join(',') === 'matin,midi,soir', 'MOMENTS canoniques');
+ok(L.LIBELLES_MOMENTS.matin === 'Matin' && L.LIBELLES_MOMENTS.midi === 'Midi' && L.LIBELLES_MOMENTS.soir === 'Soir', 'LIBELLES_MOMENTS complets');
+ok(L.normaliserMoments(['soir', 'matin', 'soir', 'nuit', 123]).join(',') === 'matin,soir', 'normaliserMoments filtre, déduplique et trie');
+ok(L.normaliserMoments(null).length === 0 && L.normaliserMoments(undefined).length === 0, 'normaliserMoments gère null/undefined');
+ok(L.dosesPrévuesParJour({ type: 'quotidien', moments: ['matin', 'midi', 'soir'] }, '2026-03-08') === 3, 'quotidien + 3 moments → 3 doses/jour');
+ok(L.dosesPrévuesParJour({ type: 'quotidien', moments: [] }, '2026-03-08') === 1, 'quotidien + moments vides → 1 dose/jour');
+ok(L.dosesPrévuesParJour({ type: 'jours', jours: [1], moments: ['matin', 'soir'] }, '2026-03-09') === 2, 'jours [lun] + 2 moments le lundi → 2 doses');
+ok(L.dosesPrévuesParJour({ type: 'jours', jours: [1], moments: ['matin', 'soir'] }, '2026-03-10') === 0, 'jours [lun] + 2 moments le mardi → 0 dose');
+ok(L.dosesPrévuesParJour({ type: 'fois', foisParJour: 4, moments: ['matin'] }, '2026-03-08') === 4, 'type fois ignore moments');
+ok(L.decrireFrequence({ type: 'quotidien', moments: ['soir', 'matin', 'midi'] }) === 'Tous les jours — Matin, Midi, Soir', 'decrireFrequence quotidien avec moments');
+ok(L.decrireFrequence({ type: 'jours', jours: [4, 1], moments: ['soir', 'matin'] }) === 'Le lundi, le jeudi — Matin, Soir', 'decrireFrequence jours avec moments');
 
 console.log('Statuts de traitement (réf. 2026-03-10, mardi) :');
 const ref = '2026-03-10';
@@ -63,6 +78,16 @@ v = L.validerTraitement({ name: 'X', startDate: '2026-03-01', endDate: '2026-03-
 ok(!v.ok && v.erreurs.frequence, '99 fois/jour → erreur fréquence');
 v = L.validerTraitement({ name: 'X', startDate: '2026-03-01', endDate: '2026-03-10', lifetime: false, frequency: { type: 'jours', jours: [] } });
 ok(!v.ok && v.erreurs.frequence, 'jours vides → erreur fréquence');
+v = L.validerTraitement({ name: 'X', startDate: '2026-03-01', endDate: '2026-03-10', lifetime: false, frequency: { type: 'quotidien', moments: [] } });
+ok(v.ok, 'moments tableau vide accepté');
+v = L.validerTraitement({ name: 'X', startDate: '2026-03-01', endDate: '2026-03-10', lifetime: false, frequency: { type: 'quotidien', moments: ['matin', 'soir'] } });
+ok(v.ok, 'moments valides acceptés');
+v = L.validerTraitement({ name: 'X', startDate: '2026-03-01', endDate: '2026-03-10', lifetime: false, frequency: { type: 'quotidien', moments: 'matin' } });
+ok(!v.ok && v.erreurs.frequence, 'moments non-tableau rejeté');
+v = L.validerTraitement({ name: 'X', startDate: '2026-03-01', endDate: '2026-03-10', lifetime: false, frequency: { type: 'quotidien', moments: ['matin', 'nuit'] } });
+ok(!v.ok && v.erreurs.frequence, 'moments avec valeur invalide rejeté');
+v = L.validerTraitement({ name: 'X', startDate: '2026-03-01', endDate: '2026-03-10', lifetime: false, frequency: { type: 'quotidien', moments: [1] } });
+ok(!v.ok && v.erreurs.frequence, 'moments avec valeur non-chaîne rejeté');
 v = L.validerProfil({ name: '  ', birthdate: '' });
 ok(!v.ok && v.erreurs.name, 'profil sans prénom → erreur');
 v = L.validerProfil({ name: 'Léa', birthdate: '2030-01-01' });
@@ -98,6 +123,9 @@ const doses = [
   { date: '2026-03-08' }, { date: '2026-03-09' }, { date: '2026-03-09' }, { date: '2026-03-10' }
 ];
 ok(L.observance(trs, doses, '2026-03-10', 3) === 57, 'observance 3 j : 4 prises / 7 prévues (t1: 3 j × 1, t2 actif à partir du 09 : 2 j × 2) = 57 %, got ' + L.observance(trs, doses, '2026-03-10', 3));
+const trsMoments = [{ startDate: '2026-03-09', endDate: '2026-03-10', frequency: { type: 'quotidien', moments: ['matin', 'soir'] } }];
+const dosesMoments = [{ date: '2026-03-09', moment: 'matin' }, { date: '2026-03-09', moment: 'soir' }, { date: '2026-03-10', moment: 'matin' }];
+ok(L.observance(trsMoments, dosesMoments, '2026-03-10', 2) === 75, 'observance avec moments : 3 prises / 4 prévues = 75 %');
 ok(L.observance(trs, [], '2026-03-10', 30) === 0, 'aucune prise → 0 %');
 ok(L.observance([], [], '2026-03-10', 7) === null, 'rien de prévu → null');
 
