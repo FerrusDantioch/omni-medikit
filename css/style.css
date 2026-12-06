@@ -1,8 +1,34 @@
+/* Omni-MediKit — © 2026 Ferrus Dantioch
+   Licence : Creative Commons BY-NC-ND 4.0 (texte complet dans le fichier LICENSE)
+   https://creativecommons.org/licenses/by-nc-nd/4.0/ */
+
 /* Omni-MediKit — styles et thèmes.
    Trois thèmes définis par variables CSS sur <html data-theme="..."> :
    - "charte" (défaut, « thème omni-systeme ») : palette du portfolio omni-systeme, violet nuit ;
    - "sombre" : sombre neutre très contrasté ;
    - "clair"  : clair. */
+
+@font-face {
+  font-family: "Oxanium";
+  src: url("../fonts/oxanium.woff2") format("woff2");
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Literata";
+  src: url("../fonts/literata.woff2") format("woff2");
+  font-weight: 400 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../fonts/jetbrains-mono.woff2") format("woff2");
+  font-weight: 400 800;
+  font-style: normal;
+  font-display: swap;
+}
 
 :root,
 :root[data-theme="charte"] {
@@ -212,7 +238,7 @@ form { display: grid; gap: 14px; }
 .champ .aide { color: var(--discret); font-size: .85rem; }
 .champ .erreur { color: var(--danger); font-size: .9rem; font-weight: 600; }
 input[type="text"], input[type="date"], input[type="time"], input[type="number"],
-input[type="tel"], input[type="url"], input[type="search"], select, textarea {
+input[type="tel"], input[type="url"], input[type="search"], input[type="password"], select, textarea {
   font: 400 1rem var(--f-texte); color: var(--texte);
   background: var(--fond); border: 1px solid var(--trait); border-radius: 10px;
   padding: 12px 14px; min-height: 48px; width: 100%;
@@ -331,9 +357,21 @@ table.table { width: 100%; border-collapse: collapse; font-size: .95rem; }
 table.table th, table.table td { border: 1px solid var(--trait); padding: 8px 10px; text-align: left; }
 table.table th { font-family: var(--f-titre); font-size: .8rem; letter-spacing: .08em; text-transform: uppercase; color: var(--discret); }
 
+/* Graphiques SVG des constantes */
+.graphiques-constantes { display: grid; gap: 12px; margin-bottom: 14px; }
+.figure-graphique { margin: 0; padding: 12px 14px; background: var(--surface); border: 1px solid var(--trait); border-radius: 12px; }
+.figure-graphique figcaption { font-family: var(--f-titre); font-size: .92rem; color: var(--discret); margin-bottom: 6px; }
+.graphique { display: block; width: 100%; height: auto; }
+.graphique .repere { stroke: var(--trait); stroke-width: 1; }
+.graphique .courbe { fill: none; stroke: var(--primaire); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+.graphique .courbe-sec { fill: none; stroke: var(--avert); stroke-width: 2; stroke-dasharray: 5 3; stroke-linejoin: round; stroke-linecap: round; }
+.graphique .point { fill: var(--primaire); stroke: var(--surface); stroke-width: 2; }
+.graphique .point-sec { fill: var(--avert); stroke: var(--surface); stroke-width: 2; }
+.graphique .legende { fill: var(--discret); font-family: var(--f-des); font-size: 11px; }
+
 /* Zone QR */
 .qr-zone { display: grid; gap: 10px; justify-items: center; }
-#qr-cadre { min-width: 240px; min-height: 240px; display: grid; place-items: center; background: #fff; border-radius: 12px; padding: 8px; }
+#qr-cadre { min-width: 280px; min-height: 280px; display: grid; place-items: center; background: #fff; border-radius: 12px; padding: 10px; }
 #qr-video { width: 100%; max-height: 46vh; background: #000; border-radius: 12px; }
 
 /* Fiche d'impression / PDF : cachée à l'écran, imprimée seule en mode fiche */

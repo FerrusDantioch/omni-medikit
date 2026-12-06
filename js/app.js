@@ -1,3 +1,7 @@
+/* Omni-MediKit — © 2026 Ferrus Dantioch
+   Licence : Creative Commons BY-NC-ND 4.0 (texte complet dans le fichier LICENSE)
+   https://creativecommons.org/licenses/by-nc-nd/4.0/ */
+
 (function () {
   'use strict';
 
@@ -50,6 +54,63 @@
   const $$ = (sel, el) => Array.from((el || document).querySelectorAll(sel));
   const esc = (s) => L.escapeHtml(s);
 
+  function creerEl(tag, attrs, ...enfants) {
+    const el = document.createElement(tag);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        if (v === undefined || v === null || v === false) continue;
+        if (k === 'text') el.textContent = String(v);
+        else if (k === 'class') el.className = v;
+        else if (k === 'hidden') el.hidden = !!v;
+        else if (k === 'dataset' && typeof v === 'object') Object.assign(el.dataset, v);
+        else el.setAttribute(k, v === true ? '' : String(v));
+      }
+    }
+    for (const e of enfants) {
+      if (e === null || e === undefined || e === false) continue;
+      if (Array.isArray(e)) {
+        for (const sub of e) {
+          if (sub !== null && sub !== undefined && sub !== false) {
+            el.append(typeof sub === 'string' ? document.createTextNode(sub) : sub);
+          }
+        }
+      } else {
+        el.append(typeof e === 'string' ? document.createTextNode(e) : e);
+      }
+    }
+    return el;
+  }
+
+  function creerSvg(tag, attrs, ...enfants) {
+    const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        if (v === undefined || v === null) continue;
+        el.setAttribute(k, String(v));
+      }
+    }
+    for (const e of enfants) {
+      if (e) el.append(e);
+    }
+    return el;
+  }
+
+  function remplacerEnfants(cible, ...enfants) {
+    cible.textContent = '';
+    for (const e of enfants) {
+      if (e === null || e === undefined || e === false) continue;
+      if (Array.isArray(e)) {
+        for (const sub of e) {
+          if (sub !== null && sub !== undefined && sub !== false) {
+            cible.append(typeof sub === 'string' ? document.createTextNode(sub) : sub);
+          }
+        }
+      } else {
+        cible.append(typeof e === 'string' ? document.createTextNode(e) : e);
+      }
+    }
+  }
+
   function heureActuelle() {
     const d = new Date();
     return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
@@ -84,8 +145,12 @@
     etat.profilActif = await DB.getSetting('profilActif', null);
     if (!etat.profilActif || !profil(etat.profilActif)) etat.profilActif = etat.profiles[0] ? etat.profiles[0].id : null;
     etat.duo = await DB.getSetting('duo', { mode: 'solo', a: etat.profilActif, b: null });
-    if (etat.duo.a && !profil(etat.duo.a)) etat.duo.a = etat.profilActif;
+    if (!etat.duo.a || !profil(etat.duo.a)) etat.duo.a = etat.profilActif;
     if (etat.duo.b && !profil(etat.duo.b)) etat.duo.b = null;
+    if (etat.duo.mode === 'duo' && !etat.duo.b && etat.profilActif) {
+      const autre = etat.profiles.find((p) => p.id !== etat.duo.a);
+      etat.duo.b = autre ? autre.id : etat.duo.a;
+    }
     etat.theme = await DB.getSetting('theme', 'charte');
     etat.rappels = await DB.getSetting('rappels', false);
     etat.lock = await DB.getSetting('lock', null);
@@ -157,12 +222,12 @@
   }
 
   function actionPriseHTML(t, today) {
-    const moments = L.normaliserMoments(t.frequency && t.frequency.moments);
+    const moments = (t.frequency && t.frequency.type !== 'fois') ? L.normaliserMoments(t.frequency.moments) : [];
     if (moments.length) {
       const dosesJour = dosesAujourdhui(t.id, today);
       const prisParMoment = new Set(dosesJour.map((d) => d.moment).filter((m) => moments.includes(m)));
-      const prisesSansMoment = dosesJour.filter((d) => !d.moment).length;
-      const totalPrises = Math.min(moments.length, prisParMoment.size + prisesSansMoment);
+      const prisesHorsCreneaux = dosesJour.filter((d) => !d.moment || !moments.includes(d.moment)).length;
+      const totalPrises = Math.min(moments.length, prisParMoment.size + prisesHorsCreneaux);
       const boutons = moments.map((m) => {
         const pris = prisParMoment.has(m);
         const lib = L.LIBELLES_MOMENTS[m];
@@ -173,7 +238,7 @@
       const indicateur = totalPrises >= moments.length
         ? '<span class="statut succes">✓ ' + totalPrises + '/' + moments.length + ' pris</span>'
         : '<span class="meta">' + totalPrises + '/' + moments.length + '</span>';
-      const annulerPrecedente = prisesSansMoment > 0
+      const annulerPrecedente = prisesHorsCreneaux > 0
         ? ' <button type="button" class="petit-bouton" data-action="annuler-prise" data-id="' + esc(t.id) + '">Annuler la précédente</button>'
         : '';
       return '<div class="prises-moments" role="group" aria-label="Créneaux de prise pour ' + esc(t.name) + '">' +
@@ -190,10 +255,10 @@
   }
 
   function ligneMed(t, today, avecBouton) {
-    const fin = t.lifetime ? 'traitement à vie' : 'fin le ' + L.formaterDateCourte(t.endDate);
+    const fin = t.lifetime ? 'traitement à vie' : 'fin le ' + esc(L.formaterDateCourte(t.endDate));
     return '<div class="med">' +
       '<div><div class="nom">' + esc(t.name) + (t.dosage ? ' — ' + esc(t.dosage) : '') + '</div>' +
-      '<div class="detail">' + esc(L.decrireFrequence(t.frequency)) + ' · début ' + L.formaterDateCourte(t.startDate) + (t.reminderTime ? ' · rappel à ' + esc(t.reminderTime) : '') + stockHtml(t) + ' · ' + fin + '</div></div>' +
+      '<div class="detail">' + esc(L.decrireFrequence(t.frequency)) + ' · début ' + esc(L.formaterDateCourte(t.startDate)) + (t.reminderTime ? ' · rappel à ' + esc(t.reminderTime) : '') + stockHtml(t) + ' · ' + fin + '</div></div>' +
       (avecBouton ? actionPriseHTML(t, today) : '') + '</div>';
   }
 
@@ -230,7 +295,7 @@
     html += '</div>';
 
     html += '<div class="groupe-suivi"><span class="etiquette">En cours</span>';
-    if (enCours.length) html += enCours.map((t) => ligneMed(t, today, true)).join('');
+    if (enCours.length) html += enCours.map((t) => ligneMed(t, today, false)).join('');
     else html += '<p class="vide">Aucun traitement en cours.</p>';
     html += '</div>';
 
@@ -240,7 +305,7 @@
     html += '</div>';
 
     html += '<div class="groupe-suivi"><span class="etiquette">Traitements à vie</span>';
-    if (aVie.length) html += aVie.map((t) => ligneMed(t, today, true)).join('');
+    if (aVie.length) html += aVie.map((t) => ligneMed(t, today, false)).join('');
     else html += '<p class="vide">Aucun traitement à vie.</p>';
     html += '</div>';
 
@@ -314,7 +379,7 @@
         '<div class="carte-tete">' +
         '<h3>' + esc(p.name) + '</h3>' +
         (age !== null ? '<span class="statut neutre">' + age + ' ans</span>' : '') + '</div>' +
-        (p.birthdate ? '<p>Né(e) le ' + L.formaterDate(p.birthdate) + '</p>' : '') +
+        (p.birthdate ? '<p>Né(e) le ' + esc(L.formaterDate(p.birthdate)) + '</p>' : '') +
         (p.note ? '<p>' + esc(p.note) + '</p>' : '') +
         (p.allergies ? '<p><span class="statut danger">⚠ Allergies : ' + esc(p.allergies) + '</span></p>' : '') +
         (p.criseAllergique ? '<p><strong>Crise allergique :</strong> ' + esc(p.criseAllergique) + '</p>' : '') +
@@ -349,8 +414,8 @@
       const programme = actif && L.estProgrammeLe(t.frequency, today);
       return '<article class="ligne-carte">' +
         '<div class="titre"><h3>' + esc(t.name) + (t.dosage ? ' <span class="meta">· ' + esc(t.dosage) + '</span>' : '') + '</h3>' + statutPill(t, today) + '</div>' +
-        '<p class="meta">' + esc(nomProfil(t.profileId)) + ' · ' + esc(L.decrireFrequence(t.frequency)) + (t.reminderTime ? ' · rappel à ' + esc(t.reminderTime) : '') + stockHtml(t) + ' · début ' + L.formaterDateCourte(t.startDate) +
-        (t.lifetime ? ' · <strong>à vie</strong>' : ' · fin ' + L.formaterDateCourte(t.endDate)) + '</p>' +
+        '<p class="meta">' + esc(nomProfil(t.profileId)) + ' · ' + esc(L.decrireFrequence(t.frequency)) + (t.reminderTime ? ' · rappel à ' + esc(t.reminderTime) : '') + stockHtml(t) + ' · début ' + esc(L.formaterDateCourte(t.startDate)) +
+        (t.lifetime ? ' · <strong>à vie</strong>' : ' · fin ' + esc(L.formaterDateCourte(t.endDate))) + '</p>' +
         (t.note ? '<p class="meta">' + esc(t.note) + '</p>' : '') +
         '<div class="actions">' +
         (programme ? actionPriseHTML(t, today) : '') +
@@ -379,8 +444,8 @@
         (s === 'en-retard' ? '<span class="statut danger">Rappel en retard</span>' : s === 'bientot' ? '<span class="statut avert">Rappel à venir</span>' : s === 'ok' ? '<span class="statut succes">Rappel programmé</span>' : '<span class="statut neutre">Pas de rappel</span>') +
         '</div>' +
         '<p class="meta">' + esc(nomProfil(v.profileId)) +
-        (v.lastDate ? ' · dernière injection le ' + L.formaterDate(v.lastDate) : '') +
-        (v.reminderDate ? ' · prochain rappel le ' + L.formaterDate(v.reminderDate) : '') + '</p>' +
+        (v.lastDate ? ' · dernière injection le ' + esc(L.formaterDate(v.lastDate)) : '') +
+        (v.reminderDate ? ' · prochain rappel le ' + esc(L.formaterDate(v.reminderDate)) : '') + '</p>' +
         (v.note ? '<p class="meta">' + esc(v.note) + '</p>' : '') +
         '<div class="actions">' +
         '<button type="button" class="petit-bouton" data-action="edit-vaccin" data-id="' + esc(v.id) + '">Modifier</button>' +
@@ -416,6 +481,109 @@
     }).join('');
   }
 
+  function parserValeurConstante(type, valeur) {
+    const brut = String(valeur || '').trim().replaceAll(',', '.');
+    if (!brut) return null;
+    if (type === 'tension') {
+      const m = brut.match(/^(\d+(?:\.\d+)?)\s*[/\-]\s*(\d+(?:\.\d+)?)/);
+      if (!m) return null;
+      const v1 = parseFloat(m[1]);
+      const v2 = parseFloat(m[2]);
+      return Number.isFinite(v1) && Number.isFinite(v2) ? { v1, v2 } : null;
+    }
+    const m = brut.match(/^(-?\d+(?:\.\d+)?)/);
+    if (!m) return null;
+    const v1 = parseFloat(m[1]);
+    return Number.isFinite(v1) ? { v1, v2: null } : null;
+  }
+
+  function formaterNombreCourt(n) {
+    return Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100);
+  }
+
+  function creerGraphiqueConstante(type, mesures) {
+    const points = mesures
+      .slice()
+      .sort((a, b) => (a.date + (a.heure || '')).localeCompare(b.date + (b.heure || '')))
+      .map((c) => {
+        const parsed = parserValeurConstante(type, c.valeur);
+        return parsed ? { c, v1: parsed.v1, v2: parsed.v2 } : null;
+      })
+      .filter(Boolean);
+    if (points.length < 2) return null;
+
+    const valeurs = [];
+    let aSecondaire = false;
+    for (const p of points) {
+      valeurs.push(p.v1);
+      if (p.v2 !== null) { valeurs.push(p.v2); aSecondaire = true; }
+    }
+    let min = Math.min(...valeurs);
+    let max = Math.max(...valeurs);
+    if (min === max) { min -= 1; max += 1; }
+    const margeY = (max - min) * 0.1;
+    min -= margeY;
+    max += margeY;
+
+    const L_SVG = 460;
+    const H_SVG = 170;
+    const g = 46;
+    const d = 16;
+    const h = 16;
+    const b = 28;
+    const largeur = L_SVG - g - d;
+    const hauteur = H_SVG - h - b;
+    const coordX = (i) => g + (points.length === 1 ? largeur / 2 : (i / (points.length - 1)) * largeur);
+    const coordY = (v) => h + hauteur - ((v - min) / (max - min)) * hauteur;
+
+    const svg = creerSvg('svg', {
+      class: 'graphique',
+      viewBox: '0 0 ' + L_SVG + ' ' + H_SVG,
+      role: 'img',
+      'aria-label': (TYPES_CONSTANTES[type] || type) + ' (' + points.length + ' mesures)'
+    });
+
+    for (const frac of [0, 0.5, 1]) {
+      const y = h + frac * hauteur;
+      const val = max - frac * (max - min);
+      svg.append(
+        creerSvg('line', { class: 'repere', x1: g, y1: y.toFixed(1), x2: L_SVG - d, y2: y.toFixed(1) }),
+        creerSvg('text', { class: 'legende', x: g - 6, y: (y + 4).toFixed(1), 'text-anchor': 'end' },
+          document.createTextNode(formaterNombreCourt(val)))
+      );
+    }
+
+    const pts1 = points.map((p, i) => coordX(i).toFixed(1) + ',' + coordY(p.v1).toFixed(1)).join(' ');
+    svg.append(creerSvg('polyline', { class: 'courbe', points: pts1 }));
+    if (aSecondaire) {
+      const pts2 = points
+        .map((p, i) => (p.v2 !== null ? coordX(i).toFixed(1) + ',' + coordY(p.v2).toFixed(1) : null))
+        .filter(Boolean)
+        .join(' ');
+      if (pts2) svg.append(creerSvg('polyline', { class: 'courbe-sec', points: pts2 }));
+    }
+
+    for (let i = 0; i < points.length; i++) {
+      const p = points[i];
+      const cx = coordX(i).toFixed(1);
+      svg.append(creerSvg('circle', { class: 'point', cx, cy: coordY(p.v1).toFixed(1), r: '4' }));
+      if (p.v2 !== null) {
+        svg.append(creerSvg('circle', { class: 'point-sec', cx, cy: coordY(p.v2).toFixed(1), r: '3.5' }));
+      }
+    }
+
+    svg.append(
+      creerSvg('text', { class: 'legende', x: g, y: H_SVG - 6, 'text-anchor': 'start' },
+        document.createTextNode(L.formaterDateCourte(points[0].c.date))),
+      creerSvg('text', { class: 'legende', x: L_SVG - d, y: H_SVG - 6, 'text-anchor': 'end' },
+        document.createTextNode(L.formaterDateCourte(points[points.length - 1].c.date)))
+    );
+
+    return creerEl('figure', { class: 'figure-graphique' },
+      creerEl('figcaption', { text: (TYPES_CONSTANTES[type] || type) + ' (' + points.length + ' mesures)' }),
+      svg);
+  }
+
   function renderConstantes() {
     optionsProfils($('#filtre-constantes'), etat.filtreConstantes, true);
     const el = $('#liste-constantes');
@@ -423,19 +591,51 @@
     if (etat.filtreConstantes) liste = liste.filter((c) => c.profileId === etat.filtreConstantes);
     liste.sort((a, b) => (b.date + (b.heure || '')).localeCompare(a.date + (a.heure || '')));
     if (!liste.length) {
-      el.innerHTML = '<div class="encart"><p>Aucune mesure enregistrée.</p></div>';
+      remplacerEnfants(el, creerEl('div', { class: 'encart' }, creerEl('p', { text: 'Aucune mesure enregistrée.' })));
       return;
     }
-    el.innerHTML = '<table class="table"><thead><tr><th>Date</th><th>Personne</th><th>Mesure</th><th>Valeur</th><th>Note</th><th></th></tr></thead><tbody>' +
-      liste.map((c) => '<tr>' +
-        '<td>' + L.formaterDateCourte(c.date) + (c.heure ? ' ' + esc(c.heure) : '') + '</td>' +
-        '<td>' + esc(nomProfil(c.profileId)) + '</td>' +
-        '<td>' + esc(TYPES_CONSTANTES[c.type] || c.type) + '</td>' +
-        '<td><strong class="mono">' + esc(c.valeur) + '</strong></td>' +
-        '<td>' + esc(c.note || '') + '</td>' +
-        '<td><button type="button" class="petit-bouton" data-action="edit-constante" data-id="' + esc(c.id) + '">Modifier</button> ' +
-        '<button type="button" class="petit-bouton danger" data-action="del-constante" data-id="' + esc(c.id) + '">Supprimer</button></td>' +
-        '</tr>').join('') + '</tbody></table>';
+
+    const blocs = [];
+    const profilCible = etat.filtreConstantes || (etat.profiles.length === 1 ? etat.profiles[0].id : '');
+    if (profilCible) {
+      const parType = new Map();
+      for (const c of liste.filter((x) => x.profileId === profilCible)) {
+        if (!parType.has(c.type)) parType.set(c.type, []);
+        parType.get(c.type).push(c);
+      }
+      const figures = [];
+      for (const [type, mesures] of parType.entries()) {
+        const fig = creerGraphiqueConstante(type, mesures);
+        if (fig) figures.push(fig);
+      }
+      if (figures.length) blocs.push(creerEl('div', { class: 'graphiques-constantes' }, figures));
+    }
+
+    const tbody = creerEl('tbody', null, liste.map((c) => creerEl('tr', null,
+      creerEl('td', { text: L.formaterDateCourte(c.date) + (c.heure ? ' ' + c.heure : '') }),
+      creerEl('td', { text: nomProfil(c.profileId) }),
+      creerEl('td', { text: TYPES_CONSTANTES[c.type] || c.type }),
+      creerEl('td', null, creerEl('strong', { class: 'mono', text: c.valeur })),
+      creerEl('td', { text: c.note || '' }),
+      creerEl('td', null,
+        creerEl('button', { type: 'button', class: 'petit-bouton', dataset: { action: 'edit-constante', id: c.id }, text: 'Modifier' }),
+        ' ',
+        creerEl('button', { type: 'button', class: 'petit-bouton danger', dataset: { action: 'del-constante', id: c.id }, text: 'Supprimer' }))
+    )));
+
+    const table = creerEl('table', { class: 'table' },
+      creerEl('thead', null, creerEl('tr', null,
+        creerEl('th', { text: 'Date' }),
+        creerEl('th', { text: 'Personne' }),
+        creerEl('th', { text: 'Mesure' }),
+        creerEl('th', { text: 'Valeur' }),
+        creerEl('th', { text: 'Note' }),
+        creerEl('th')
+      )),
+      tbody
+    );
+    blocs.push(table);
+    remplacerEnfants(el, blocs);
   }
 
   function formConstanteHTML(c) {
@@ -475,49 +675,50 @@
   }
 
   function renderUrgences() {
-    $('#liste-urgences').innerHTML = URGENCES.map((u) =>
-      '<article class="urgence-carte"><span class="etiquette">' + esc(u.nom) + '</span>' +
-      '<span class="num">' + esc(u.num) + '</span><p>' + esc(u.desc) + '</p>' +
-      '<div class="ligne ligne-serree">' +
-      u.liens.map((l) => '<a class="petit-bouton urgence" href="' + esc(l.href) + '">' + esc(l.label) + '</a>').join('') +
-      '</div></article>'
-    ).join('');
+    remplacerEnfants($('#liste-urgences'), URGENCES.map((u) =>
+      creerEl('article', { class: 'urgence-carte' },
+        creerEl('span', { class: 'etiquette', text: u.nom }),
+        creerEl('span', { class: 'num', text: u.num }),
+        creerEl('p', { text: u.desc }),
+        creerEl('div', { class: 'ligne ligne-serree' },
+          u.liens.map((l) => creerEl('a', { class: 'petit-bouton urgence', href: l.href, text: l.label }))))
+    ));
 
     const el = $('#contacts-urgence');
     if (!etat.profiles.length) {
-      el.innerHTML = '<p class="vide">Aucun profil — à créer dans l’onglet Profils.</p>';
+      remplacerEnfants(el, creerEl('p', { class: 'vide', text: 'Aucun profil — à créer dans l’onglet Profils.' }));
       return;
     }
-    el.innerHTML = etat.profiles.map((p) => {
+    remplacerEnfants(el, etat.profiles.map((p) => {
       const ec = p.emergencyContact || {};
-      let html = '<div class="ligne-carte"><h3>' + esc(p.name) + '</h3>';
-      if (p.allergies || p.criseAllergique) {
-        html += '<div class="alerte-sante">' +
-          (p.allergies ? '<p><strong>⚠ Allergies :</strong> ' + esc(p.allergies) + '</p>' : '') +
-          (p.criseAllergique ? '<p><strong>En cas de crise allergique :</strong> ' + esc(p.criseAllergique) + '</p>' : '') +
-          '</div>';
-      }
+      const alerte = (p.allergies || p.criseAllergique)
+        ? creerEl('div', { class: 'alerte-sante' },
+            p.allergies ? creerEl('p', null, creerEl('strong', { text: '⚠ Allergies :' }), ' ', p.allergies) : null,
+            p.criseAllergique ? creerEl('p', null, creerEl('strong', { text: 'En cas de crise allergique :' }), ' ', p.criseAllergique) : null)
+        : null;
+      let blocContact;
       if (ec.phone) {
-        const href = ec.mode === 'sms'
-          ? L.lienSms(ec.phone, (ec.smsText || SMS_DEFAUT).replaceAll('{prenom}', p.name))
-          : L.lienTel(ec.phone);
-        html += '<div class="med"><div><div class="nom">' + esc(ec.name || 'Contact d’urgence') + '</div>' +
-          '<div class="detail">' + esc(ec.phone) + ' · ' + (ec.mode === 'sms' ? 'SMS pré-rédigé : « ' + esc(ec.smsText || SMS_DEFAUT) + ' »' : 'appel direct') + '</div></div>' +
-          '<a class="petit-bouton urgence" href="' + esc(href) + '">' + (ec.mode === 'sms' ? 'Envoyer le SMS' : 'Appeler') + '</a></div>';
+        const smsCorps = (ec.smsText || SMS_DEFAUT).replaceAll('{prenom}', p.name);
+        const href = ec.mode === 'sms' ? L.lienSms(ec.phone, smsCorps) : L.lienTel(ec.phone);
+        blocContact = creerEl('div', { class: 'med' },
+          creerEl('div', null,
+            creerEl('div', { class: 'nom', text: ec.name || 'Contact d’urgence' }),
+            creerEl('div', { class: 'detail', text: ec.phone + ' · ' + (ec.mode === 'sms' ? 'SMS pré-rédigé : « ' + smsCorps + ' »' : 'appel direct') })),
+          creerEl('a', { class: 'petit-bouton urgence', href, text: ec.mode === 'sms' ? 'Envoyer le SMS' : 'Appeler' }));
       } else {
-        html += '<p class="vide">Aucun contact d’urgence configuré — à définir dans l’onglet Profils.</p>';
+        blocContact = creerEl('p', { class: 'vide', text: 'Aucun contact d’urgence configuré — à définir dans l’onglet Profils.' });
       }
-      return html + '</div>';
-    }).join('');
+      return creerEl('div', { class: 'ligne-carte' }, creerEl('h3', { text: p.name }), alerte, blocContact);
+    }));
   }
 
   function renderReglages() {
     appliquerTheme(etat.theme);
     const total = etat.profiles.length + etat.treatments.length + etat.doses.length +
-      etat.vaccines.length + etat.contacts.length;
+      etat.vaccines.length + etat.contacts.length + etat.constantes.length;
     $('#info-donnees').textContent = etat.profiles.length + ' profil(s), ' + etat.treatments.length +
       ' traitement(s), ' + etat.doses.length + ' prise(s), ' + etat.vaccines.length + ' vaccin(s), ' +
-      etat.contacts.length + ' contact(s) — ' + total + ' enregistrement(s) au total, stockés localement.';
+      etat.contacts.length + ' contact(s), ' + etat.constantes.length + ' constante(s) — ' + total + ' enregistrement(s) au total, stockés localement.';
     const verrouActif = !!(etat.lock && etat.lock.enabled);
     $('#info-verrou').textContent = verrouActif ? 'Verrouillage actif : un code est demandé à l’ouverture.' : 'Verrouillage inactif.';
     $('#btn-verrou').textContent = verrouActif ? 'Modifier le code' : 'Activer le verrouillage';
@@ -539,9 +740,15 @@
     const el = $('#liste-snapshots');
     if (!el) return;
     const liste = await DB.listerSnapshots();
-    if (!liste.length) { el.innerHTML = '<p class="vide">Aucun snapshot pour l’instant.</p>'; return; }
-    el.innerHTML = liste.map((s) => '<div class="med"><div><div class="nom">' + L.formaterDateHeure(s.date) + '</div></div>' +
-      '<button type="button" class="petit-bouton" data-action="restaurer-snapshot" data-id="' + esc(s.id) + '">Restaurer</button></div>').join('');
+    if (!liste.length) {
+      remplacerEnfants(el, creerEl('p', { class: 'vide', text: 'Aucun snapshot pour l’instant.' }));
+      return;
+    }
+    remplacerEnfants(el, liste.map((s) =>
+      creerEl('div', { class: 'med' },
+        creerEl('div', null, creerEl('div', { class: 'nom', text: L.formaterDateHeure(s.date) })),
+        creerEl('button', { type: 'button', class: 'petit-bouton', dataset: { action: 'restaurer-snapshot', id: s.id }, text: 'Restaurer' }))
+    ));
   }
 
   function appliquerTaille(t) {
@@ -567,11 +774,14 @@
   const modalForm = $('#modal-form');
   const modalTitre = $('#modal-titre');
   const modalCorps = $('#modal-corps');
+  const modalPied = $('.modal-pied', modal);
   let onValider = null;
+  let histTraitementId = null;
 
   function ouvrirModal(titre, htmlCorps, valider) {
     modalTitre.textContent = titre;
     modalCorps.innerHTML = htmlCorps;
+    if (modalPied) modalPied.hidden = false;
     $('#modal-valider').hidden = false;
     onValider = valider;
     modal.showModal();
@@ -579,7 +789,23 @@
     if (premier) premier.focus();
   }
 
-  function fermerModal() { modal.close(); onValider = null; }
+  function ouvrirModalDOM(titre, noeuds, valider) {
+    modalTitre.textContent = titre;
+    remplacerEnfants(modalCorps, noeuds);
+    if (modalPied) modalPied.hidden = false;
+    $('#modal-valider').hidden = false;
+    onValider = valider;
+    modal.showModal();
+    const premier = modalCorps.querySelector('input, select, textarea, button');
+    if (premier) premier.focus();
+  }
+
+  function fermerModal() {
+    modal.close();
+    onValider = null;
+    histTraitementId = null;
+    if (modalPied) modalPied.hidden = false;
+  }
 
   function champ(label, inputHtml, aide) {
     return '<div class="champ"><span>' + label + '</span>' + inputHtml +
@@ -644,6 +870,7 @@
 
   async function enregistrerProfil() {
     const f = modalForm;
+    const existant = f.dataset.id ? profil(f.dataset.id) : null;
     const p = {
       id: f.dataset.id || L.uuid(),
       name: lireValeur(f, 'name').trim(),
@@ -660,6 +887,7 @@
       createdAt: f.dataset.created || new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };
+    if (existant && existant.demo) p.demo = true;
     const v = L.validerProfil(p);
     if (!v.ok) { afficherErreurs(v.erreurs); return; }
     await DB.put('profiles', p);
@@ -679,14 +907,14 @@
       '<div class="champ" data-cle="startDate"><span>Date de début</span><input type="date" name="startDate" required value="' + esc(t.startDate || L.aujourdhui()) + '"><span class="erreur" data-erreur="startDate"></span></div>' +
       '<div class="checks"><label><input type="checkbox" name="lifetime"' + (t.lifetime ? ' checked' : '') + '> Traitement à vie (pas de date de fin, rappel permanent)</label></div>' +
       '<div class="champ" data-cle="endDate" id="champ-fin"><span>Date de fin</span><input type="date" name="endDate" value="' + esc(t.endDate || '') + '"><span class="erreur" data-erreur="endDate"></span></div>' +
-      champ('Durée en jours (facultatif, calcule la date de fin)', '<input type="number" name="dureeJours" min="1" max="36500" placeholder="ex. 10">', 'La date de fin = début + durée − 1. Tu peux aussi saisir la date de fin directement.') +
+      '<div class="champ" id="champ-duree"><span>Durée en jours (facultatif, calcule la date de fin)</span><input type="number" name="dureeJours" min="1" max="36500" placeholder="ex. 10"><span class="aide">La date de fin = début + durée − 1. Tu peux aussi saisir la date de fin directement.</span><span class="erreur" data-erreur=""></span></div>' +
       champ('Heure de rappel (facultative)', '<input type="time" name="reminderTime" value="' + esc(t.reminderTime || '') + '">', 'Notification envoyée à cette heure, les jours de prise.') +
-      champ('Stock initial (facultatif)', '<input type="number" name="stockInitial" min="0" max="100000" placeholder="ex. 30" value="' + (t.stockInitial ?? '') + '">', 'Nombre d’unités au départ : décompté automatiquement à chaque prise.') +
+      '<div class="champ" data-cle="stockInitial"><span>Stock initial (facultatif)</span><input type="number" name="stockInitial" min="0" max="100000" placeholder="ex. 30" value="' + esc(t.stockInitial ?? '') + '"><span class="aide">Nombre d’unités au départ : décompté automatiquement à chaque prise.</span><span class="erreur" data-erreur="stockInitial"></span></div>' +
       champ('Unité du stock', '<input type="text" name="stockUnite" maxlength="30" placeholder="comprimés, ml…" value="' + esc(t.stockUnite || '') + '">') +
       '<fieldset><legend>Fréquence</legend>' +
       '<div class="radios" role="radiogroup" aria-label="Type de fréquence">' +
       '<label><input type="radio" name="freqType" value="quotidien"' + (f.type === 'quotidien' ? ' checked' : '') + '> Quotidienne (1 fois/jour)</label>' +
-      '<label><input type="radio" name="freqType" value="fois"' + (f.type === 'fois' ? ' checked' : '') + '> <input type="number" name="foisParJour" min="2" max="24" value="' + (f.foisParJour || 2) + '" class="champ-fois"> fois par jour</label>' +
+      '<label><input type="radio" name="freqType" value="fois"' + (f.type === 'fois' ? ' checked' : '') + '> <input type="number" name="foisParJour" min="2" max="24" value="' + esc(f.foisParJour || 2) + '" class="champ-fois"> fois par jour</label>' +
       '<label><input type="radio" name="freqType" value="jours"' + (f.type === 'jours' ? ' checked' : '') + '> Jours précis de la semaine</label>' +
       '</div>' +
       '<div id="bloc-jours"' + (f.type === 'jours' ? '' : ' hidden') + '><div class="checks">' +
@@ -702,7 +930,12 @@
 
   function apresFormTraitement() {
     const f = modalForm;
-    const majFin = () => { $('#champ-fin').hidden = f.elements['lifetime'].checked; };
+    const majFin = () => {
+      const aVie = f.elements['lifetime'].checked;
+      $('#champ-fin').hidden = aVie;
+      const champDuree = $('#champ-duree');
+      if (champDuree) champDuree.hidden = aVie;
+    };
     f.elements['lifetime'].addEventListener('change', majFin);
     majFin();
     const majFrequence = () => {
@@ -713,17 +946,21 @@
     };
     $$('#modal-corps input[name="freqType"]').forEach((r) => r.addEventListener('change', majFrequence));
     majFrequence();
-    f.elements['dureeJours'].addEventListener('change', () => {
+    const recalculerFin = () => {
       const debut = f.elements['startDate'].value;
       const duree = Number(f.elements['dureeJours'].value);
       if (L.estDateValide(debut) && Number.isInteger(duree) && duree >= 1) {
         f.elements['endDate'].value = L.ajouterJours(debut, duree - 1) || '';
       }
-    });
+    };
+    f.elements['dureeJours'].addEventListener('input', recalculerFin);
+    f.elements['dureeJours'].addEventListener('change', recalculerFin);
+    f.elements['startDate'].addEventListener('change', recalculerFin);
   }
 
   async function enregistrerTraitement() {
     const f = modalForm;
+    const ancien = f.dataset.id ? etat.treatments.find((x) => x.id === f.dataset.id) : null;
     const freqType = f.elements['freqType'].value;
     const frequency = { type: freqType };
     if (freqType === 'fois') frequency.foisParJour = Number(f.elements['foisParJour'].value);
@@ -756,6 +993,12 @@
     if (!t.profileId) v.ok = false, v.erreurs.profileId = 'Choisis une personne.';
     if (!v.ok) { afficherErreurs(v.erreurs); return; }
     await DB.put('treatments', t);
+    if (ancien && ancien.profileId !== t.profileId) {
+      const dosesLiees = await DB.parIndex('doses', 'byTreatment', t.id);
+      for (const d of dosesLiees) {
+        if (d.profileId !== t.profileId) await DB.put('doses', { ...d, profileId: t.profileId });
+      }
+    }
     await chargerDonnees();
     renderTout();
     fermerModal();
@@ -823,13 +1066,18 @@
     toast('Contact enregistré : ' + c.name);
   }
 
-  function confirmerSuppression(titre, texte, action) {
-    ouvrirModal(titre,
-      '<p>' + texte + '</p>' +
-      '<div class="ligne ligne-droite">' +
-      '<button type="button" class="bouton secondaire" id="conf-annuler">Annuler</button>' +
-      '<button type="button" class="bouton danger" id="conf-ok">Supprimer</button></div>',
-      null);
+  function confirmerSuppression(titre, contenu, action, options) {
+    const opt = options || {};
+    const labelOk = opt.labelOk || 'Supprimer';
+    const danger = opt.danger !== false;
+    ouvrirModalDOM(titre, [
+      creerEl('p', null, contenu),
+      creerEl('div', { class: 'ligne ligne-droite' },
+        creerEl('button', { type: 'button', class: 'bouton secondaire', id: 'conf-annuler', text: 'Annuler' }),
+        creerEl('button', { type: 'button', class: 'bouton' + (danger ? ' danger' : ''), id: 'conf-ok', text: labelOk }))
+    ], null);
+    if (modalPied) modalPied.hidden = true;
+    modal.addEventListener('close', () => { if (modalPied) modalPied.hidden = false; }, { once: true });
     $('#conf-annuler').addEventListener('click', fermerModal);
     $('#conf-ok').addEventListener('click', async () => {
       await action();
@@ -841,20 +1089,28 @@
     const doses = etat.doses
       .filter((d) => d.treatmentId === t.id)
       .sort((a, b) => (b.date + (b.time || '')).localeCompare(a.date + (a.time || '')));
-    let html = '<p class="meta">' + esc(t.name) + ' — ' + esc(nomProfil(t.profileId)) + '</p>';
-    if (!doses.length) html += '<p class="vide">Aucune prise enregistrée pour ce traitement.</p>';
-    else {
-      html += '<div class="liste">' + doses.map((d) => {
+    const corps = [
+      creerEl('p', { class: 'meta', text: t.name + ' — ' + nomProfil(t.profileId) })
+    ];
+    if (!doses.length) {
+      corps.push(creerEl('p', { class: 'vide', text: 'Aucune prise enregistrée pour ce traitement.' }));
+    } else {
+      corps.push(creerEl('div', { class: 'liste' }, doses.map((d) => {
         const libMoment = d.moment ? (L.LIBELLES_MOMENTS[d.moment] || d.moment) : '';
-        return '<div class="med"><div><div class="nom">' + L.formaterDate(d.date) + ' à ' + esc(d.time || '') +
-          (libMoment ? ' <span class="statut jour">' + esc(libMoment) + '</span>' : '') + '</div>' +
-          (d.note ? '<div class="detail">' + esc(d.note) + '</div>' : '') + '</div>' +
-          '<button type="button" class="petit-bouton danger" data-action="del-dose" data-id="' + esc(d.id) + '">Supprimer</button></div>';
-      }).join('') + '</div>';
+        return creerEl('div', { class: 'med' },
+          creerEl('div', null,
+            creerEl('div', { class: 'nom' },
+              L.formaterDate(d.date) + ' à ' + (d.time || ''),
+              libMoment ? ' ' : null,
+              libMoment ? creerEl('span', { class: 'statut jour', text: libMoment }) : null),
+            d.note ? creerEl('div', { class: 'detail', text: d.note }) : null),
+          creerEl('button', { type: 'button', class: 'petit-bouton danger', dataset: { action: 'del-dose', id: d.id }, text: 'Supprimer' }));
+      })));
     }
-    ouvrirModal('Historique — ' + t.name, html, null);
+    ouvrirModalDOM('Historique — ' + t.name, corps, null);
+    histTraitementId = t.id;
     $('#modal-valider').hidden = true;
-    modal.addEventListener('close', () => { $('#modal-valider').hidden = false; }, { once: true });
+    modal.addEventListener('close', () => { $('#modal-valider').hidden = false; histTraitementId = null; }, { once: true });
   }
 
   async function prendreDose(id) {
@@ -862,6 +1118,7 @@
     if (!t) return;
     const today = L.aujourdhui();
     const prevu = L.dosesPrévuesParJour(t.frequency, today);
+    if (prevu <= 0) return;
     const prises = dosesAujourdhui(id, today).length;
     if (prises >= prevu && prevu > 0) { toast('Toutes les prises du jour sont déjà enregistrées.', true); return; }
     await DB.put('doses', {
@@ -896,10 +1153,11 @@
     await chargerDonnees();
     renderTout();
     const prevu = L.dosesPrévuesParJour(t.frequency, today);
-    const moments = L.normaliserMoments(t.frequency && t.frequency.moments);
+    const moments = (t.frequency && t.frequency.type !== 'fois') ? L.normaliserMoments(t.frequency.moments) : [];
     const dosesJour = dosesAujourdhui(id, today);
     const prisCount = moments.length
-      ? new Set(dosesJour.map((d) => d.moment).filter((m) => moments.includes(m))).size + dosesJour.filter((d) => !d.moment).length
+      ? new Set(dosesJour.map((d) => d.moment).filter((m) => moments.includes(m))).size +
+        dosesJour.filter((d) => !d.moment || !moments.includes(d.moment)).length
       : dosesJour.length;
     const total = Math.min(prevu, prisCount);
     toast('Prise enregistrée : ' + t.name + ' — ' + lib + ' (' + total + '/' + prevu + ')');
@@ -908,11 +1166,11 @@
   async function annulerDernierePrise(id) {
     const today = L.aujourdhui();
     const t = etat.treatments.find((x) => x.id === id);
-    const moments = L.normaliserMoments(t && t.frequency && t.frequency.moments);
+    const moments = (t && t.frequency && t.frequency.type !== 'fois') ? L.normaliserMoments(t.frequency.moments) : [];
     let liste = dosesAujourdhui(id, today).sort((a, b) => (b.takenAt || '').localeCompare(a.takenAt || ''));
     if (moments.length) {
-      const sansMoment = liste.filter((d) => !d.moment);
-      if (sansMoment.length) liste = sansMoment;
+      const horsCreneaux = liste.filter((d) => !d.moment || !moments.includes(d.moment));
+      if (horsCreneaux.length) liste = horsCreneaux;
     }
     if (!liste.length) return;
     await DB.supprimer('doses', liste[0].id);
@@ -921,9 +1179,8 @@
     toast('Dernière prise annulée.');
   }
 
-  async function exporterDonnees() {
-    const data = await DB.exporterTout();
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  function telechargerJsonTexte(texteJson) {
+    const blob = new Blob([texteJson], { type: 'application/json' });
     const a = document.createElement('a');
     const d = new Date();
     const pad = (n) => String(n).padStart(2, '0');
@@ -933,6 +1190,89 @@
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+
+  async function chiffrerExport(dataObj, motDePasse) {
+    if (!crypto.subtle) throw new Error('Chiffrement indisponible sur ce navigateur (contexte non sécurisé).');
+    const enc = new TextEncoder();
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const cleBase = await crypto.subtle.importKey('raw', enc.encode(motDePasse), 'PBKDF2', false, ['deriveKey']);
+    const cleAes = await crypto.subtle.deriveKey(
+      { name: 'PBKDF2', salt, iterations: PBKDF2_ITERATIONS, hash: 'SHA-256' },
+      cleBase,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt']
+    );
+    const clair = enc.encode(JSON.stringify(dataObj));
+    const chiffre = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, cleAes, clair);
+    return {
+      app: 'Omni-MediKit',
+      encrypted: true,
+      kdf: 'PBKDF2-SHA256',
+      iterations: PBKDF2_ITERATIONS,
+      cipher: 'AES-GCM',
+      salt: octetsVersHex(salt),
+      iv: octetsVersHex(iv),
+      ciphertext: octetsVersBase64(new Uint8Array(chiffre))
+    };
+  }
+
+  async function dechiffrerExport(enveloppe, motDePasse) {
+    if (!crypto.subtle) throw new Error('Déchiffrement indisponible sur ce navigateur (contexte non sécurisé).');
+    const enc = new TextEncoder();
+    const salt = hexVersOctets(enveloppe.salt);
+    const iv = hexVersOctets(enveloppe.iv);
+    const iterations = Number.isInteger(enveloppe.iterations) && enveloppe.iterations >= 1000
+      ? enveloppe.iterations : PBKDF2_ITERATIONS;
+    const cleBase = await crypto.subtle.importKey('raw', enc.encode(motDePasse), 'PBKDF2', false, ['deriveKey']);
+    const cleAes = await crypto.subtle.deriveKey(
+      { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+      cleBase,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['decrypt']
+    );
+    const octetsChiffres = base64VersOctets(enveloppe.ciphertext);
+    const clair = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, cleAes, octetsChiffres);
+    return new TextDecoder().decode(clair);
+  }
+
+  async function exporterDonnees() {
+    const caseChiffre = $('#opt-export-chiffre');
+    if (caseChiffre && caseChiffre.checked) {
+      if (!crypto.subtle) {
+        toast('Chiffrement indisponible sur ce navigateur (contexte non sécurisé).', true);
+        return;
+      }
+      ouvrirModalDOM('Protéger l’export JSON', [
+        creerEl('p', { text: 'Choisis un mot de passe pour chiffrer le fichier (AES-GCM). Conserve-le précieusement : sans lui, la sauvegarde est irrécupérable.' }),
+        creerEl('div', { class: 'champ', dataset: { cle: 'mdp1' } },
+          creerEl('span', { text: 'Mot de passe (6 caractères minimum)' }),
+          creerEl('input', { type: 'password', name: 'mdp1', autocomplete: 'new-password' }),
+          creerEl('span', { class: 'erreur', dataset: { erreur: 'mdp1' } })),
+        creerEl('div', { class: 'champ', dataset: { cle: 'mdp2' } },
+          creerEl('span', { text: 'Confirmer le mot de passe' }),
+          creerEl('input', { type: 'password', name: 'mdp2', autocomplete: 'new-password' }),
+          creerEl('span', { class: 'erreur', dataset: { erreur: 'mdp2' } }))
+      ], async () => {
+        const mdp1 = lireValeur(modalForm, 'mdp1');
+        const mdp2 = lireValeur(modalForm, 'mdp2');
+        const erreurs = {};
+        if (mdp1.length < 6) erreurs.mdp1 = 'Choisis au moins 6 caractères.';
+        else if (mdp1 !== mdp2) erreurs.mdp2 = 'Les deux mots de passe ne correspondent pas.';
+        if (Object.keys(erreurs).length) { afficherErreurs(erreurs); return; }
+        const data = await DB.exporterTout();
+        const enveloppe = await chiffrerExport(data, mdp1);
+        fermerModal();
+        telechargerJsonTexte(JSON.stringify(enveloppe, null, 2));
+        toast('Export JSON chiffré téléchargé.');
+      });
+      return;
+    }
+    const data = await DB.exporterTout();
+    telechargerJsonTexte(JSON.stringify(data, null, 2));
     toast('Export JSON téléchargé.');
   }
 
@@ -940,30 +1280,44 @@
     const errs = [];
     const d = (json && json.data) || {};
     const dateOk = (v) => !v || L.estDateValide(v);
-    for (const p of d.profiles || []) {
-      if (!p || typeof p.id !== 'string' || !p.name || !String(p.name).trim()) errs.push('profil sans nom valide');
+    for (const nom of DB.STORES) {
+      if (!Array.isArray(d[nom])) errs.push('section « ' + nom + ' » invalide');
+    }
+    if (errs.length) return errs;
+    for (const p of d.profiles) {
+      if (!p || typeof p.id !== 'string' || !p.id.trim() || !p.name || !String(p.name).trim()) errs.push('profil sans nom valide');
       else if (p.birthdate && !dateOk(p.birthdate)) errs.push('date de naissance invalide (profil « ' + p.name + ' »)');
     }
-    for (const t of d.treatments || []) {
-      const v = L.validerTraitement(t || {});
-      if (!v.ok) errs.push('traitement « ' + ((t && t.name) || '?') + ' » : ' + Object.values(v.erreurs).join(' '));
+    for (const t of d.treatments) {
+      if (!t || typeof t.id !== 'string' || !t.id.trim()) { errs.push('traitement sans identifiant valide'); continue; }
+      const v = L.validerTraitement(t);
+      if (!v.ok) errs.push('traitement « ' + (t.name || '?') + ' » : ' + Object.values(v.erreurs).join(' '));
     }
-    for (const v of d.vaccines || []) {
-      const r = L.validerVaccin(v || {});
-      if (!r.ok) errs.push('vaccin « ' + ((v && v.name) || '?') + ' » : ' + Object.values(r.erreurs).join(' '));
+    for (const v of d.vaccines) {
+      if (!v || typeof v.id !== 'string' || !v.id.trim()) { errs.push('vaccin sans identifiant valide'); continue; }
+      const r = L.validerVaccin(v);
+      if (!r.ok) errs.push('vaccin « ' + (v.name || '?') + ' » : ' + Object.values(r.erreurs).join(' '));
     }
-    for (const c of d.contacts || []) {
-      const r = L.validerContact(c || {});
-      if (!r.ok) errs.push('contact « ' + ((c && c.name) || '?') + ' » invalide');
+    for (const c of d.contacts) {
+      if (!c || typeof c.id !== 'string' || !c.id.trim()) { errs.push('contact sans identifiant valide'); continue; }
+      const r = L.validerContact(c);
+      if (!r.ok) errs.push('contact « ' + (c.name || '?') + ' » invalide');
     }
-    for (const dose of d.doses || []) {
-      if (!dose || typeof dose.id !== 'string' || !dateOk(dose.date)) errs.push('prise invalide (' + (dose && dose.id) + ')');
+    for (const dose of d.doses) {
+      if (!dose || typeof dose.id !== 'string' || !dose.id.trim() || !dateOk(dose.date)) errs.push('prise invalide (' + (dose && dose.id) + ')');
       else if (dose.moment !== undefined && dose.moment !== null && dose.moment !== '' && !L.MOMENTS.includes(dose.moment)) {
         errs.push('moment invalide sur prise (' + dose.id + ')');
       }
     }
-    for (const s of d.settings || []) {
-      if (!s || typeof s.id !== 'string') errs.push('réglage invalide');
+    for (const k of d.constantes) {
+      if (!k || typeof k.id !== 'string' || !k.id.trim() || !L.estDateValide(k.date) ||
+          typeof k.type !== 'string' || !k.type.trim() ||
+          typeof k.valeur !== 'string' || !k.valeur.trim()) {
+        errs.push('constante invalide (' + (k && k.id) + ')');
+      }
+    }
+    for (const s of d.settings) {
+      if (!s || typeof s.id !== 'string' || !s.id.trim()) errs.push('réglage invalide');
     }
     return errs;
   }
@@ -974,6 +1328,32 @@
       json = JSON.parse(texte);
     } catch (e) {
       toast('Import impossible : le fichier n’est pas un JSON valide.', true);
+      return;
+    }
+    if (json && json.app === 'Omni-MediKit' && json.encrypted === true && typeof json.ciphertext === 'string') {
+      if (!crypto.subtle) {
+        toast('Déchiffrement indisponible sur ce navigateur (contexte non sécurisé).', true);
+        return;
+      }
+      ouvrirModalDOM('Déchiffrer la sauvegarde', [
+        creerEl('p', { text: 'Le fichier « ' + (nomFichier || 'sauvegarde.json') + ' » est chiffré. Saisis son mot de passe pour le restaurer.' }),
+        creerEl('div', { class: 'champ', dataset: { cle: 'mdp' } },
+          creerEl('span', { text: 'Mot de passe' }),
+          creerEl('input', { type: 'password', name: 'mdp', autocomplete: 'current-password' }),
+          creerEl('span', { class: 'erreur', dataset: { erreur: 'mdp' } }))
+      ], async () => {
+        const mdp = lireValeur(modalForm, 'mdp');
+        if (!mdp) { afficherErreurs({ mdp: 'Saisis le mot de passe.' }); return; }
+        let texteClair;
+        try {
+          texteClair = await dechiffrerExport(json, mdp);
+        } catch (err) {
+          afficherErreurs({ mdp: 'Mot de passe incorrect ou fichier endommagé.' });
+          return;
+        }
+        fermerModal();
+        await importerDepuisTexte(texteClair, nomFichier);
+      });
       return;
     }
     if (!json || json.app !== 'Omni-MediKit' || !json.data) {
@@ -987,20 +1367,26 @@
     }
     confirmerSuppression(
       'Importer une sauvegarde',
-      'L’import <strong>remplace toutes les données actuelles</strong> de l’application (' + etat.profiles.length + ' profil(s), ' +
-      etat.treatments.length + ' traitement(s), ' + etat.doses.length + ' prise(s), ' + etat.vaccines.length + ' vaccin(s), ' +
-      etat.contacts.length + ' contact(s)) par le contenu de « ' + esc(nomFichier) + ' ». Continuer ?',
+      [
+        'L’import ',
+        creerEl('strong', { text: 'remplace toutes les données actuelles' }),
+        ' de l’application (' + etat.profiles.length + ' profil(s), ' +
+        etat.treatments.length + ' traitement(s), ' + etat.doses.length + ' prise(s), ' + etat.vaccines.length + ' vaccin(s), ' +
+        etat.contacts.length + ' contact(s), ' + etat.constantes.length + ' constante(s)) par le contenu de « ' + (nomFichier || 'sauvegarde.json') + ' ». Continuer ?'
+      ],
       async () => {
         try {
           await DB.creerSnapshot();
           await DB.importerTout(json);
           await chargerDonnees();
+          appliquerTaille(etat.tailleTexte);
           renderTout();
           toast('Import réussi : données restaurées.');
         } catch (e) {
           toast('Import impossible : ' + e.message, true);
         }
-      });
+      },
+      { labelOk: 'Importer', danger: true });
   }
 
   document.addEventListener('click', async (e) => {
@@ -1014,9 +1400,15 @@
       else if (action === 'basculer-moment') await basculerPriseMoment(id, cible.dataset.moment);
       else if (action === 'annuler-prise') await annulerDernierePrise(id);
       else if (action === 'del-dose') {
+        const cibleId = histTraitementId;
         await DB.supprimer('doses', id);
         await chargerDonnees();
         renderTout();
+        if (modal.open && cibleId) {
+          const tr = etat.treatments.find((x) => x.id === cibleId);
+          if (tr) modalHistorique(tr);
+          else fermerModal();
+        }
         toast('Prise supprimée.');
       }
       else if (action === 'creer-snapshot') {
@@ -1031,9 +1423,11 @@
             await DB.creerSnapshot();
             await DB.restaurerSnapshot(id);
             await chargerDonnees();
+            appliquerTaille(etat.tailleTexte);
             renderTout();
             toast('Snapshot restauré.');
-          });
+          },
+          { labelOk: 'Restaurer', danger: true });
       }
       else if (action === 'del-constante') {
         confirmerSuppression('Supprimer la mesure', 'Supprimer cette mesure ?',
@@ -1041,6 +1435,7 @@
       }
       else if (action === 'edit-constante') {
         const c = etat.constantes.find((x) => x.id === id);
+        if (!c) return;
         modalForm.dataset.id = c.id;
         modalForm.removeAttribute('data-created');
         ouvrirModal('Modifier la mesure', formConstanteHTML(c), enregistrerConstante);
@@ -1051,6 +1446,7 @@
       }
       else if (action === 'edit-profil') {
         const p = profil(id);
+        if (!p) return;
         modalForm.dataset.id = p.id;
         modalForm.dataset.created = p.createdAt || '';
         ouvrirModal('Modifier le profil', formProfilHTML(p), enregistrerProfil);
@@ -1058,8 +1454,15 @@
       }
       else if (action === 'del-profil') {
         const p = profil(id);
+        if (!p) return;
         confirmerSuppression('Supprimer le profil',
-          'Supprimer <strong>' + esc(p.name) + '</strong> et <strong>toutes ses données</strong> (traitements, prises, vaccins, contacts) ? Cette action est irréversible — pense à exporter tes données en JSON avant.',
+          [
+            'Supprimer ',
+            creerEl('strong', { text: p.name }),
+            ' et ',
+            creerEl('strong', { text: 'toutes ses données' }),
+            ' (traitements, prises, vaccins, contacts) ? Cette action est irréversible — pense à exporter tes données en JSON avant.'
+          ],
           async () => {
             await DB.creerSnapshot();
             await DB.supprimerProfilCascade(id);
@@ -1070,6 +1473,7 @@
       }
       else if (action === 'edit-traitement') {
         const t = etat.treatments.find((x) => x.id === id);
+        if (!t) return;
         modalForm.dataset.id = t.id;
         modalForm.dataset.created = t.createdAt || '';
         ouvrirModal('Modifier le traitement', formTraitementHTML(t), enregistrerTraitement);
@@ -1077,8 +1481,9 @@
       }
       else if (action === 'del-traitement') {
         const t = etat.treatments.find((x) => x.id === id);
+        if (!t) return;
         confirmerSuppression('Supprimer le traitement',
-          'Supprimer <strong>' + esc(t.name) + '</strong> et tout son historique de prises ?',
+          ['Supprimer ', creerEl('strong', { text: t.name }), ' et tout son historique de prises ?'],
           async () => {
             await DB.creerSnapshot();
             await DB.supprimerTraitementCascade(id);
@@ -1089,24 +1494,28 @@
       }
       else if (action === 'edit-vaccin') {
         const v = etat.vaccines.find((x) => x.id === id);
+        if (!v) return;
         modalForm.dataset.id = v.id;
         modalForm.removeAttribute('data-created');
         ouvrirModal('Modifier le vaccin', formVaccinHTML(v), enregistrerVaccin);
       }
       else if (action === 'del-vaccin') {
         const v = etat.vaccines.find((x) => x.id === id);
-        confirmerSuppression('Supprimer le vaccin', 'Supprimer <strong>' + esc(v.name) + '</strong> ?',
+        if (!v) return;
+        confirmerSuppression('Supprimer le vaccin', ['Supprimer ', creerEl('strong', { text: v.name }), ' ?'],
           async () => { await DB.supprimer('vaccines', id); await chargerDonnees(); renderTout(); toast('Vaccin supprimé.'); });
       }
       else if (action === 'edit-contact') {
         const c = etat.contacts.find((x) => x.id === id);
+        if (!c) return;
         modalForm.dataset.id = c.id;
         modalForm.removeAttribute('data-created');
         ouvrirModal('Modifier le contact', formContactHTML(c), enregistrerContact);
       }
       else if (action === 'del-contact') {
         const c = etat.contacts.find((x) => x.id === id);
-        confirmerSuppression('Supprimer le contact', 'Supprimer <strong>' + esc(c.name) + '</strong> ?',
+        if (!c) return;
+        confirmerSuppression('Supprimer le contact', ['Supprimer ', creerEl('strong', { text: c.name }), ' ?'],
           async () => { await DB.supprimer('contacts', id); await chargerDonnees(); renderTout(); toast('Contact supprimé.'); });
       }
     } catch (err) {
@@ -1200,7 +1609,7 @@
 
   $('#btn-demo').addEventListener('click', () => confirmerSuppression('Données de démonstration',
     'Ajouter un profil de démonstration (Léa : allergie, traitement de crise, traitements, vaccin, contact, constante) ? Un snapshot est d’abord créé.',
-    ajouterDonneesDemo));
+    ajouterDonneesDemo, { labelOk: 'Ajouter', danger: false }));
   $('#btn-suppr-demo').addEventListener('click', () => confirmerSuppression('Supprimer les données de démonstration',
     'Supprimer le(s) profil(s) de démonstration et toutes leurs données ? Un snapshot est d’abord créé.',
     supprimerDonneesDemo));
@@ -1240,10 +1649,51 @@
   $('#btn-verrou').addEventListener('click', () => ouvrirModalVerrou(false));
   $('#btn-desactiver-verrou').addEventListener('click', () => ouvrirModalVerrou(true));
 
-  const VERSION_APP = '1.4.0';
+  const VERSION_APP = '1.5.0';
+  const PBKDF2_ITERATIONS = 210000;
+  const DELAI_REVERROUILLAGE_MS = 5 * 60 * 1000;
   let inscriptionSw = null;
   let miseAJourDemandee = false;
   let minuteurRappel = null;
+  let promesseVerrou = null;
+  let dernierArrierePlan = 0;
+
+  function octetsVersHex(buf) {
+    return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  function hexVersOctets(hex) {
+    const clean = String(hex || '').trim();
+    if (!clean || clean.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(clean)) {
+      throw new Error('Donnée hexadécimale invalide.');
+    }
+    const out = new Uint8Array(clean.length / 2);
+    for (let i = 0; i < out.length; i++) out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+    return out;
+  }
+
+  function octetsVersBase64(octets) {
+    let bin = '';
+    const bloc = 0x8000;
+    for (let i = 0; i < octets.length; i += bloc) {
+      bin += String.fromCharCode.apply(null, octets.subarray(i, i + bloc));
+    }
+    return btoa(bin);
+  }
+
+  function base64VersOctets(b64) {
+    const bin = atob(String(b64 || ''));
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  function comparaisonConstante(a, b) {
+    if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+    let diff = 0;
+    for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    return diff === 0;
+  }
 
   function montrerMiseAJour() {
     const prete = !!(inscriptionSw && inscriptionSw.waiting && navigator.serviceWorker.controller);
@@ -1281,7 +1731,22 @@
     if (info) info.textContent = 'Recherche de mises à jour…';
     try {
       await inscriptionSw.update();
-      await new Promise((r) => setTimeout(r, 500));
+      const enCours = inscriptionSw.installing;
+      if (enCours) {
+        await new Promise((resolve) => {
+          let fini = false;
+          const terminer = () => { if (!fini) { fini = true; resolve(); } };
+          const delai = setTimeout(terminer, 8000);
+          enCours.addEventListener('statechange', () => {
+            if (enCours.state === 'installed' || enCours.state === 'redundant') {
+              clearTimeout(delai);
+              terminer();
+            }
+          });
+        });
+      } else {
+        await new Promise((r) => setTimeout(r, 200));
+      }
     } catch (e) {
       if (info) info.textContent = '';
       if (bouton) bouton.disabled = false;
@@ -1301,33 +1766,119 @@
   $('#btn-mise-a-jour').addEventListener('click', (e) => appliquerMiseAJour(e.currentTarget));
   $('#btn-verifier-maj').addEventListener('click', (e) => appliquerMiseAJour(e.currentTarget));
 
-  async function hashPin(pin) {
+  async function hashPinLegacy(pin) {
     const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('omni-medikit:' + pin));
-    return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+    return octetsVersHex(buf);
+  }
+
+  async function hashPinPBKDF2(pin, saltHex, iterations) {
+    const cleBase = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits(
+      { name: 'PBKDF2', salt: hexVersOctets(saltHex), iterations, hash: 'SHA-256' },
+      cleBase,
+      256
+    );
+    return octetsVersHex(bits);
+  }
+
+  async function creerHashPin(pin) {
+    const salt = octetsVersHex(crypto.getRandomValues(new Uint8Array(16)));
+    const pinHash = await hashPinPBKDF2(pin, salt, PBKDF2_ITERATIONS);
+    return { enabled: true, algo: 'PBKDF2-SHA256', salt, iterations: PBKDF2_ITERATIONS, pinHash };
+  }
+
+  async function verifierPin(pin, lockObj) {
+    if (!lockObj || !lockObj.pinHash) return { ok: false, legacy: false };
+    if (lockObj.algo === 'PBKDF2-SHA256' && lockObj.salt && Number.isInteger(lockObj.iterations)) {
+      const h = await hashPinPBKDF2(pin, lockObj.salt, lockObj.iterations);
+      return { ok: comparaisonConstante(h, lockObj.pinHash), legacy: false };
+    }
+    const h = await hashPinLegacy(pin);
+    return { ok: comparaisonConstante(h, lockObj.pinHash), legacy: true };
   }
 
   async function gererVerrouillage() {
+    if (promesseVerrou) return promesseVerrou;
     const lock = await DB.getSetting('lock', null);
     if (!lock || !lock.enabled) return;
     if (!crypto.subtle) { toast('Verrouillage indisponible sur ce navigateur (contexte non sécurisé).', true); return; }
     const el = $('#verrou');
     el.hidden = false;
-    await new Promise((resolve) => {
+    promesseVerrou = new Promise((resolve) => {
       const input = $('#verrou-code');
       const btn = $('#verrou-ok');
       const err = $('#verrou-erreur');
+      input.value = '';
+      err.textContent = '';
+      let echecs = 0;
+      let bloqueJusqua = 0;
+      let verificationEnCours = false;
+      const nettoyer = () => {
+        btn.removeEventListener('click', verifier);
+        input.removeEventListener('keydown', surTouche);
+      };
       const verifier = async () => {
+        if (verificationEnCours) return;
+        const maintenant = Date.now();
+        if (maintenant < bloqueJusqua) {
+          const restant = Math.ceil((bloqueJusqua - maintenant) / 1000);
+          err.textContent = 'Trop d’essais : attends ' + restant + ' s.';
+          return;
+        }
         const pin = input.value.trim();
         if (!/^\d{4,6}$/.test(pin)) { err.textContent = 'Code à 4 chiffres minimum.'; return; }
-        const h = await hashPin(pin);
-        if (h === lock.pinHash) { el.hidden = true; resolve(); }
-        else { err.textContent = 'Code incorrect.'; input.value = ''; input.focus(); }
+        verificationEnCours = true;
+        btn.disabled = true;
+        try {
+          const res = await verifierPin(pin, lock);
+          if (res.ok) {
+            if (res.legacy) {
+              const migre = await creerHashPin(pin);
+              await DB.setSetting('lock', migre);
+              etat.lock = migre;
+            }
+            el.hidden = true;
+            input.value = '';
+            err.textContent = '';
+            nettoyer();
+            promesseVerrou = null;
+            resolve();
+            return;
+          }
+          echecs += 1;
+          if (echecs >= 3) {
+            const secondes = Math.min(30, Math.pow(2, echecs - 2));
+            bloqueJusqua = Date.now() + secondes * 1000;
+            err.textContent = 'Code incorrect. Attends ' + secondes + ' s avant de réessayer.';
+          } else {
+            err.textContent = 'Code incorrect.';
+          }
+          input.value = '';
+          input.focus();
+        } finally {
+          verificationEnCours = false;
+          btn.disabled = false;
+        }
       };
+      const surTouche = (e) => { if (e.key === 'Enter') verifier(); };
       btn.addEventListener('click', verifier);
-      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') verifier(); });
+      input.addEventListener('keydown', surTouche);
       input.focus();
     });
+    return promesseVerrou;
   }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      dernierArrierePlan = Date.now();
+    } else if (document.visibilityState === 'visible') {
+      if (etat.lock && etat.lock.enabled && dernierArrierePlan &&
+          Date.now() - dernierArrierePlan >= DELAI_REVERROUILLAGE_MS) {
+        gererVerrouillage().catch(() => {});
+      }
+      dernierArrierePlan = 0;
+    }
+  });
 
   function ouvrirModalVerrou(desactiver) {
     if (!crypto.subtle) { toast('Verrouillage indisponible sur ce navigateur (contexte non sécurisé).', true); return; }
@@ -1354,8 +1905,14 @@
         const pin1 = lireValeur(f, 'pin1').trim();
         const pin2 = lireValeur(f, 'pin2').trim();
         const erreurs = {};
-        if (actif && (!/^\d{4,6}$/.test(pinActuel) || (await hashPin(pinActuel)) !== etat.lock.pinHash)) {
-          erreurs.pinActuel = 'Code actuel incorrect.';
+        let verifActuel = { ok: false, legacy: false };
+        if (actif) {
+          if (!/^\d{4,6}$/.test(pinActuel)) {
+            erreurs.pinActuel = 'Code actuel incorrect.';
+          } else {
+            verifActuel = await verifierPin(pinActuel, etat.lock);
+            if (!verifActuel.ok) erreurs.pinActuel = 'Code actuel incorrect.';
+          }
         }
         if (desactiver && actif) {
           if (Object.keys(erreurs).length) { afficherErreurs(erreurs); return; }
@@ -1373,7 +1930,8 @@
           erreurs.pin1 = 'Nouveau code à 4 chiffres minimum.';
         }
         if (Object.keys(erreurs).length) { afficherErreurs(erreurs); return; }
-        etat.lock = { enabled: true, pinHash: pin1 ? await hashPin(pin1) : etat.lock.pinHash };
+        if (pin1) etat.lock = await creerHashPin(pin1);
+        else if (verifActuel.legacy) etat.lock = await creerHashPin(pinActuel);
         await DB.setSetting('lock', etat.lock);
         renderReglages();
         fermerModal();
@@ -1382,20 +1940,29 @@
   }
 
   const rappelsVaccinsEnvoyes = new Set();
+  const rappelsPrisesEnvoyes = new Set();
 
   function prochaineEcheanceRappel() {
     const today = L.aujourdhui();
     const now = new Date();
-    let best = null;
+    let bestTime = Infinity;
+    let bestItems = [];
     for (const t of etat.treatments) {
       if (!t.reminderTime) continue;
       if (!['en-cours', 'bientot-termine', 'a-vie'].includes(L.statutTraitement(t, today))) continue;
       if (!L.estProgrammeLe(t.frequency, today)) continue;
+      const prevu = L.dosesPrévuesParJour(t.frequency, today);
+      if (prevu <= 0 || dosesAujourdhui(t.id, today).length >= prevu) continue;
+      if (rappelsPrisesEnvoyes.has(today + '|' + t.id + '|' + t.reminderTime)) continue;
       const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(t.reminderTime);
       if (!m) continue;
       const d = new Date();
       d.setHours(Number(m[1]), Number(m[2]), 0, 0);
-      if (d > now && (!best || d < best.date)) best = { date: d, kind: 'prise', t: t };
+      const ts = d.getTime();
+      if (d > now) {
+        if (ts < bestTime) { bestTime = ts; bestItems = [{ kind: 'prise', t: t, time: t.reminderTime }]; }
+        else if (ts === bestTime) { bestItems.push({ kind: 'prise', t: t, time: t.reminderTime }); }
+      }
     }
     for (const v of etat.vaccines) {
       if (!v.reminderDate || !L.estDateValide(v.reminderDate)) continue;
@@ -1404,10 +1971,16 @@
       const [y, mo, da] = v.reminderDate.split('-').map(Number);
       d.setFullYear(y, mo - 1, da);
       d.setHours(9, 0, 0, 0);
-      if (d > now && (!best || d < best.date)) best = { date: d, kind: 'vaccin', v: v };
-      else if (v.reminderDate <= today) best = best && best.date < now ? best : { date: new Date(now.getTime() + 5000), kind: 'vaccin', v: v };
+      let ts = d.getTime();
+      if (d <= now) {
+        if (v.reminderDate > today) continue;
+        ts = now.getTime() + 5000;
+      }
+      if (ts < bestTime) { bestTime = ts; bestItems = [{ kind: 'vaccin', v: v }]; }
+      else if (ts === bestTime) { bestItems.push({ kind: 'vaccin', v: v }); }
     }
-    return best;
+    if (!bestItems.length) return null;
+    return { date: new Date(bestTime), items: bestItems };
   }
 
   function planifierRappels() {
@@ -1418,22 +1991,25 @@
     if (!next) return;
     minuteurRappel = setTimeout(() => {
       const today = L.aujourdhui();
-      if (next.kind === 'vaccin') {
-        rappelsVaccinsEnvoyes.add(next.v.id);
-        const corps = 'Rappel de vaccin : ' + next.v.name + ' — ' + nomProfil(next.v.profileId);
-        if ('Notification' in window && Notification.permission === 'granted') {
-          try { new Notification('Rappel de vaccin — Omni-MediKit', { body: corps, tag: 'vaccin-' + next.v.id }); } catch (e) {}
-        }
-        toast(corps);
-      } else {
-        const prises = dosesAujourdhui(next.t.id, today).length;
-        const prevu = L.dosesPrévuesParJour(next.t.frequency, today);
-        if (prises < prevu) {
-          const corps = next.t.name + (next.t.dosage ? ' (' + next.t.dosage + ')' : '') + ' — ' + nomProfil(next.t.profileId);
+      for (const item of next.items) {
+        if (item.kind === 'vaccin') {
+          rappelsVaccinsEnvoyes.add(item.v.id);
+          const corps = 'Rappel de vaccin : ' + item.v.name + ' — ' + nomProfil(item.v.profileId);
           if ('Notification' in window && Notification.permission === 'granted') {
-            try { new Notification('Rappel de prise — Omni-MediKit', { body: corps, tag: next.t.id }); } catch (e) {}
+            try { new Notification('Rappel de vaccin — Omni-MediKit', { body: corps, tag: 'vaccin-' + item.v.id }); } catch (e) {}
           }
-          toast('Rappel de prise : ' + corps);
+          toast(corps);
+        } else {
+          rappelsPrisesEnvoyes.add(today + '|' + item.t.id + '|' + item.time);
+          const prises = dosesAujourdhui(item.t.id, today).length;
+          const prevu = L.dosesPrévuesParJour(item.t.frequency, today);
+          if (prises < prevu) {
+            const corps = item.t.name + (item.t.dosage ? ' (' + item.t.dosage + ')' : '') + ' — ' + nomProfil(item.t.profileId);
+            if ('Notification' in window && Notification.permission === 'granted') {
+              try { new Notification('Rappel de prise — Omni-MediKit', { body: corps, tag: item.t.id }); } catch (e) {}
+            }
+            toast('Rappel de prise : ' + corps);
+          }
         }
       }
       planifierRappels();
@@ -1442,7 +2018,14 @@
 
   function remplirFicheImpression() {
     const today = L.aujourdhui();
-    let html = '<h1>Omni-MediKit — fiche médicale</h1><p>Imprimée le ' + L.formaterDate(today) + '. Données locales de l’appareil.</p>';
+    const libStatuts = {
+      'en-cours': 'En cours',
+      'bientot-termine': 'Bientôt terminé',
+      'a-vie': 'À vie',
+      'a-venir': 'À venir',
+      'termine': 'Terminé'
+    };
+    let html = '<h1>Omni-MediKit — fiche médicale</h1><p>Imprimée le ' + esc(L.formaterDate(today)) + '. Données locales de l’appareil.</p>';
     for (const p of etat.profiles) {
       const age = p.birthdate ? L.ageEnAnnees(p.birthdate, today) : null;
       html += '<h2>' + esc(p.name) + (age !== null ? ' (' + age + ' ans)' : '') + '</h2>';
@@ -1459,19 +2042,29 @@
         html += '<h3>Traitements</h3><table><thead><tr><th>Médicament</th><th>Dosage</th><th>Fréquence</th><th>Début</th><th>Fin</th><th>Statut</th><th>Stock</th></tr></thead><tbody>';
         for (const t of trs) {
           const s = stockRestant(t);
-          html += '<tr><td>' + esc(t.name) + '</td><td>' + esc(t.dosage || '') + '</td><td>' + esc(L.decrireFrequence(t.frequency)) + (t.reminderTime ? ' (rappel ' + esc(t.reminderTime) + ')' : '') + '</td><td>' + L.formaterDateCourte(t.startDate) + '</td><td>' + (t.lifetime ? 'à vie' : L.formaterDateCourte(t.endDate)) + '</td><td>' + esc(L.statutTraitement(t, today)) + '</td><td>' + (s === null ? '—' : s + (t.stockUnite ? ' ' + esc(t.stockUnite) : '')) + '</td></tr>';
+          const codeStatut = L.statutTraitement(t, today);
+          html += '<tr><td>' + esc(t.name) + '</td><td>' + esc(t.dosage || '') + '</td><td>' + esc(L.decrireFrequence(t.frequency)) + (t.reminderTime ? ' (rappel ' + esc(t.reminderTime) + ')' : '') + '</td><td>' + esc(L.formaterDateCourte(t.startDate)) + '</td><td>' + (t.lifetime ? 'à vie' : esc(L.formaterDateCourte(t.endDate))) + '</td><td>' + esc(libStatuts[codeStatut] || codeStatut) + '</td><td>' + (s === null ? '—' : s + (t.stockUnite ? ' ' + esc(t.stockUnite) : '')) + '</td></tr>';
         }
         html += '</tbody></table>';
       }
       const vacs = etat.vaccines.filter((v) => v.profileId === p.id);
       if (vacs.length) {
         html += '<h3>Vaccins</h3><table><thead><tr><th>Vaccin</th><th>Dernière injection</th><th>Prochain rappel</th></tr></thead><tbody>' +
-          vacs.map((v) => '<tr><td>' + esc(v.name) + '</td><td>' + (v.lastDate ? L.formaterDateCourte(v.lastDate) : '—') + '</td><td>' + (v.reminderDate ? L.formaterDateCourte(v.reminderDate) : '—') + '</td></tr>').join('') + '</tbody></table>';
+          vacs.map((v) => '<tr><td>' + esc(v.name) + '</td><td>' + (v.lastDate ? esc(L.formaterDateCourte(v.lastDate)) : '—') + '</td><td>' + (v.reminderDate ? esc(L.formaterDateCourte(v.reminderDate)) : '—') + '</td></tr>').join('') + '</tbody></table>';
       }
-      const consts = etat.constantes.filter((c) => c.profileId === p.id).slice(0, 10);
+      const consts = etat.constantes
+        .filter((c) => c.profileId === p.id)
+        .slice()
+        .sort((a, b) => (b.date + (b.heure || '')).localeCompare(a.date + (a.heure || '')))
+        .slice(0, 10);
       if (consts.length) {
         html += '<h3>Dernières constantes</h3><table><thead><tr><th>Date</th><th>Mesure</th><th>Valeur</th></tr></thead><tbody>' +
-          consts.map((c) => '<tr><td>' + L.formaterDateCourte(c.date) + (c.heure ? ' ' + esc(c.heure) : '') + '</td><td>' + esc(TYPES_CONSTANTES[c.type] || c.type) + '</td><td>' + esc(c.valeur) + '</td></tr>').join('') + '</tbody></table>';
+          consts.map((c) => '<tr><td>' + esc(L.formaterDateCourte(c.date)) + (c.heure ? ' ' + esc(c.heure) : '') + '</td><td>' + esc(TYPES_CONSTANTES[c.type] || c.type) + '</td><td>' + esc(c.valeur) + '</td></tr>').join('') + '</tbody></table>';
+      }
+      const contactsPerso = etat.contacts.filter((c) => c.profileId === p.id);
+      if (contactsPerso.length) {
+        html += '<h3>Contacts médicaux</h3><table><thead><tr><th>Nom</th><th>Spécialité</th><th>Téléphone</th><th>Adresse</th></tr></thead><tbody>' +
+          contactsPerso.map((c) => '<tr><td>' + esc(c.name) + '</td><td>' + esc(c.specialty || '') + '</td><td>' + esc(c.phone || '') + '</td><td>' + esc(c.address || '') + '</td></tr>').join('') + '</tbody></table>';
       }
     }
     const globaux = etat.contacts.filter((c) => !c.profileId);
@@ -1495,7 +2088,7 @@
     await DB.put('treatments', { id: 'demo-t1', profileId: 'demo-lea', name: 'Doliprane', dosage: '1 comprimé', startDate: today, endDate: L.ajouterJours(today, 5), lifetime: false, frequency: { type: 'fois', foisParJour: 2 }, reminderTime: '08:00', stockInitial: 20, stockUnite: 'comprimés', note: '', createdAt: today });
     await DB.put('treatments', { id: 'demo-t2', profileId: 'demo-lea', name: 'Levothyrox', dosage: '50 µg', startDate: '2025-01-01', endDate: '', lifetime: true, frequency: { type: 'quotidien' }, reminderTime: '08:00', stockInitial: null, stockUnite: '', note: '', createdAt: '2025-01-01' });
     await DB.put('vaccines', { id: 'demo-v1', profileId: 'demo-lea', name: 'ROR', lastDate: '2025-06-01', reminderDate: L.ajouterJours(today, 10), note: '' });
-    await DB.put('contacts', { id: 'demo-c1', profileId: '', name: 'Dr Martin (démo)', specialty: 'Médecin traitant', phone: '01 23 45 67 89', address: '12 rue de la Santé', note: '' });
+    await DB.put('contacts', { id: 'demo-c1', demo: true, profileId: '', name: 'Dr Martin (démo)', specialty: 'Médecin traitant', phone: '01 23 45 67 89', address: '12 rue de la Santé', note: '' });
     await DB.put('constantes', { id: 'demo-k1', profileId: 'demo-lea', type: 'tension', valeur: '11/7', date: today, heure: '08:30', note: '' });
     await chargerDonnees();
     renderTout();
@@ -1505,31 +2098,59 @@
   async function supprimerDonneesDemo() {
     await DB.creerSnapshot();
     for (const p of etat.profiles.filter((x) => x.demo)) await DB.supprimerProfilCascade(p.id);
+    for (const c of etat.contacts.filter((x) => x.demo || x.id === 'demo-c1')) await DB.supprimer('contacts', c.id);
     await chargerDonnees();
     renderTout();
     toast('Données de démonstration supprimées.');
   }
 
+  async function compresserTexteQR(texte) {
+    if (typeof CompressionStream === 'undefined') return texte;
+    try {
+      const flux = new Blob([texte]).stream().pipeThrough(new CompressionStream('gzip'));
+      const buf = await new Response(flux).arrayBuffer();
+      const compresse = 'GZ1:' + octetsVersBase64(new Uint8Array(buf));
+      return compresse.length < texte.length ? compresse : texte;
+    } catch (e) {
+      return texte;
+    }
+  }
+
+  async function decompresserTexteQR(texte) {
+    if (!texte.startsWith('GZ1:')) return texte;
+    if (typeof DecompressionStream === 'undefined') {
+      throw new Error('Décompression gzip indisponible sur ce navigateur.');
+    }
+    const octets = base64VersOctets(texte.slice(4));
+    const flux = new Blob([octets]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return await new Response(flux).text();
+  }
+
   async function ouvrirExportQR() {
     if (typeof QRCode === 'undefined') { toast('Génération de QR indisponible.', true); return; }
     const data = await DB.exporterTout();
-    const texte = JSON.stringify(data).replace(/[\u007f-\uffff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
-    const CHUNK = 900;
+    const jsonAscii = JSON.stringify(data).replace(/[\u007f-\uffff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+    const texte = await compresserTexteQR(jsonAscii);
+    const CHUNK = 500;
     const frames = [];
     for (let i = 0; i < texte.length; i += CHUNK) frames.push(texte.slice(i, i + CHUNK));
     const payloads = frames.map((f, i) => JSON.stringify({ app: 'OMK-QR', i: i, n: frames.length, data: f }));
-    ouvrirModal('Transfert QR — ' + payloads.length + ' image(s)',
-      '<p>Sur l’autre appareil : Omni-MediKit → Réglages → « Recevoir un transfert », puis scanne chaque image.</p>' +
-      '<div class="qr-zone"><div id="qr-cadre"></div><p class="aide" id="qr-compteur"></p>' +
-      '<div class="ligne"><button type="button" class="petit-bouton" id="qr-prec">◀ Précédent</button><button type="button" class="petit-bouton" id="qr-suiv">Suivant ▶</button></div></div>',
-      null);
+    ouvrirModalDOM('Transfert QR — ' + payloads.length + ' image(s)', [
+      creerEl('p', { text: 'Sur l’autre appareil : Omni-MediKit → Réglages → « Recevoir un transfert », puis scanne chaque image.' }),
+      creerEl('div', { class: 'qr-zone' },
+        creerEl('div', { id: 'qr-cadre' }),
+        creerEl('p', { class: 'aide', id: 'qr-compteur' }),
+        creerEl('div', { class: 'ligne' },
+          creerEl('button', { type: 'button', class: 'petit-bouton', id: 'qr-prec', text: '◀ Précédent' }),
+          creerEl('button', { type: 'button', class: 'petit-bouton', id: 'qr-suiv', text: 'Suivant ▶' })))
+    ], null);
     $('#modal-valider').hidden = true;
     modal.addEventListener('close', () => { $('#modal-valider').hidden = false; }, { once: true });
     let idx = 0;
     const montrer = () => {
       const cadre = $('#qr-cadre');
-      cadre.innerHTML = '';
-      new QRCode(cadre, { text: payloads[idx], width: 240, height: 240, correctLevel: QRCode.CorrectLevel.M });
+      cadre.textContent = '';
+      new QRCode(cadre, { text: payloads[idx], width: 280, height: 280, correctLevel: QRCode.CorrectLevel.M });
       $('#qr-compteur').textContent = 'Image ' + (idx + 1) + ' / ' + payloads.length;
     };
     $('#qr-prec').addEventListener('click', () => { idx = (idx - 1 + payloads.length) % payloads.length; montrer(); });
@@ -1542,12 +2163,22 @@
       toast('Scan QR indisponible sur ce navigateur : utilise « Importer un JSON » ou ouvre le fichier .json depuis le gestionnaire de fichiers.', true);
       return;
     }
-    ouvrirModal('Recevoir un transfert QR',
-      '<p>Autorise la caméra, puis présente chaque image du transfert (dans n’importe quel ordre).</p>' +
-      '<video id="qr-video" autoplay playsinline muted></video><p class="aide" id="qr-etat">En attente de caméra…</p>', null);
+    ouvrirModalDOM('Recevoir un transfert QR', [
+      creerEl('p', { text: 'Autorise la caméra, puis présente chaque image du transfert (dans n’importe quel ordre).' }),
+      creerEl('video', { id: 'qr-video', autoplay: true, playsinline: true, muted: true }),
+      creerEl('p', { class: 'aide', id: 'qr-etat', text: 'En attente de caméra…' })
+    ], null);
     $('#modal-valider').hidden = true;
     let stream = null;
-    const fermer = () => { $('#modal-valider').hidden = false; if (stream) stream.getTracks().forEach((t) => t.stop()); };
+    let timer = null;
+    let actif = true;
+    const fermer = () => {
+      actif = false;
+      clearInterval(timer);
+      timer = null;
+      $('#modal-valider').hidden = false;
+      if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
+    };
     modal.addEventListener('close', fermer, { once: true });
     try {
       stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
@@ -1556,28 +2187,41 @@
       if (etatEl) etatEl.textContent = 'Caméra indisponible (' + e.message + '). Utilise « Importer un JSON ».';
       return;
     }
+    if (!actif) {
+      stream.getTracks().forEach((t) => t.stop());
+      stream = null;
+      return;
+    }
     const video = $('#qr-video');
     video.srcObject = stream;
     const detector = new BarcodeDetector({ formats: ['qr_code'] });
     const morceaux = new Map();
     let total = 0;
-    const timer = setInterval(async () => {
+    timer = setInterval(async () => {
+      if (!actif) return;
       try {
         const codes = await detector.detect(video);
         for (const code of codes) {
           try {
             const p = JSON.parse(code.rawValue);
-            if (p && p.app === 'OMK-QR' && Number.isInteger(p.i) && Number.isInteger(p.n) && typeof p.data === 'string') {
+            if (p && p.app === 'OMK-QR' && Number.isInteger(p.n) && p.n >= 1 &&
+                Number.isInteger(p.i) && p.i >= 0 && p.i < p.n && typeof p.data === 'string') {
+              if (total && total !== p.n) morceaux.clear();
               morceaux.set(p.i, p.data);
               total = p.n;
               const etatEl = $('#qr-etat');
               if (etatEl) etatEl.textContent = 'Reçu ' + morceaux.size + ' / ' + total + ' image(s)…';
               if (morceaux.size === total) {
-                clearInterval(timer);
                 fermer();
-                const texte = Array.from({ length: total }, (_, i) => morceaux.get(i) || '').join('');
+                const brut = Array.from({ length: total }, (_, i) => morceaux.get(i) || '').join('');
                 fermerModal();
-                importerDepuisTexte(texte, 'transfert-qr.json');
+                try {
+                  const texte = await decompresserTexteQR(brut);
+                  importerDepuisTexte(texte, 'transfert-qr.json');
+                } catch (err) {
+                  toast('Transfert QR illisible : ' + err.message, true);
+                }
+                break;
               }
             }
           } catch (e) {}
@@ -1589,24 +2233,30 @@
   async function ouvrirUrgenceVerrou() {
     const profiles = (await DB.tout('profiles')).sort((a, b) => a.name.localeCompare(b.name, 'fr'));
     const treatments = await DB.tout('treatments');
-    let html = '';
-    for (const p of profiles) {
+    const articles = profiles.map((p) => {
       const aVie = treatments.filter((t) => t.profileId === p.id && t.lifetime).map((t) => t.name);
       const ec = p.emergencyContact || {};
-      html += '<article class="ligne-carte"><h3>' + esc(p.name) + '</h3>' +
-        (p.allergies ? '<p><span class="statut danger">⚠ Allergies : ' + esc(p.allergies) + '</span></p>' : '') +
-        (p.criseAllergique ? '<p><strong>Crise allergique :</strong> ' + esc(p.criseAllergique) + '</p>' : '') +
-        (aVie.length ? '<p>Traitements à vie : ' + aVie.map(esc).join(', ') + '</p>' : '') +
-        (ec.phone
-          ? '<p>Contact d’urgence : <strong>' + esc(ec.name || '—') + '</strong> ' + esc(ec.phone) + ' ' +
-            (ec.mode === 'sms'
-              ? '<a class="petit-bouton urgence" href="' + esc(L.lienSms(ec.phone, (ec.smsText || SMS_DEFAUT).replaceAll('{prenom}', p.name))) + '">Envoyer le SMS</a>'
-              : '<a class="petit-bouton urgence" href="' + esc(L.lienTel(ec.phone)) + '">Appeler</a>') + '</p>'
-          : '') +
-        '</article>';
-    }
-    if (!html) html = '<p class="vide">Aucun profil.</p>';
-    $('#urgence-verrou-corps').innerHTML = html;
+      let contactP = null;
+      if (ec.phone) {
+        const smsCorps = (ec.smsText || SMS_DEFAUT).replaceAll('{prenom}', p.name);
+        const href = ec.mode === 'sms' ? L.lienSms(ec.phone, smsCorps) : L.lienTel(ec.phone);
+        contactP = creerEl('p', null,
+          'Contact d’urgence : ',
+          creerEl('strong', { text: ec.name || '—' }),
+          ' ' + ec.phone + ' ',
+          creerEl('a', { class: 'petit-bouton urgence', href, text: ec.mode === 'sms' ? 'Envoyer le SMS' : 'Appeler' }));
+      }
+      return creerEl('article', { class: 'ligne-carte' },
+        creerEl('h3', { text: p.name }),
+        p.allergies ? creerEl('p', null, creerEl('span', { class: 'statut danger', text: '⚠ Allergies : ' + p.allergies })) : null,
+        p.criseAllergique ? creerEl('p', null, creerEl('strong', { text: 'Crise allergique :' }), ' ', p.criseAllergique) : null,
+        aVie.length ? creerEl('p', { text: 'Traitements à vie : ' + aVie.join(', ') }) : null,
+        contactP);
+    });
+    remplacerEnfants(
+      $('#urgence-verrou-corps'),
+      articles.length ? articles : creerEl('p', { class: 'vide', text: 'Aucun profil.' })
+    );
     $('#urgence-verrou').hidden = false;
   }
 
@@ -1631,7 +2281,7 @@
     if (v) v.textContent = 'v' + VERSION_APP;
     try {
       const params = new URLSearchParams(location.search);
-      const textePartage = (params.get('text') || params.get('title') || '').trim();
+      const textePartage = (params.get('text') || params.get('title') || params.get('url') || '').trim();
       if (textePartage) {
         history.replaceState(null, '', location.pathname + location.hash);
         if (etat.profiles.length) {
@@ -1645,6 +2295,19 @@
         }
       }
     } catch (e) {}
+    if ('launchQueue' in window && window.launchQueue && typeof window.launchQueue.setConsumer === 'function') {
+      window.launchQueue.setConsumer(async (params) => {
+        if (!params || !params.files || !params.files.length) return;
+        try {
+          const handle = params.files[0];
+          const file = await handle.getFile();
+          const texte = await file.text();
+          importerDepuisTexte(texte, file.name || handle.name || 'import.json');
+        } catch (e) {
+          toast('Ouverture du fichier impossible : ' + e.message, true);
+        }
+      });
+    }
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (miseAJourDemandee) location.reload();

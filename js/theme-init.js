@@ -1,3 +1,7 @@
+/* Omni-MediKit — © 2026 Ferrus Dantioch
+   Licence : Creative Commons BY-NC-ND 4.0 (texte complet dans le fichier LICENSE)
+   https://creativecommons.org/licenses/by-nc-nd/4.0/ */
+
 (function () {
   'use strict';
   try {

@@ -1,6 +1,10 @@
+/* Omni-MediKit — © 2026 Ferrus Dantioch
+   Licence : Creative Commons BY-NC-ND 4.0 (texte complet dans le fichier LICENSE)
+   https://creativecommons.org/licenses/by-nc-nd/4.0/ */
+
 'use strict';
 
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const CACHE = 'omni-medikit-' + VERSION;
 const PREFIX = 'omni-medikit-';
 const COQUILLE = [
@@ -8,6 +12,9 @@ const COQUILLE = [
   'index.html',
   'manifest.json',
   'css/style.css',
+  'fonts/oxanium.woff2',
+  'fonts/literata.woff2',
+  'fonts/jetbrains-mono.woff2',
   'js/theme-init.js',
   'js/db.js',
   'js/logique.js',
@@ -83,8 +90,7 @@ self.addEventListener('notificationclick', (event) => {
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
-  const url = new URL(req.url);
-  if (url.origin !== self.location.origin) return;
+  if (!req.url.startsWith(self.registration.scope)) return;
 
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);

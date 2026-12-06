@@ -31,6 +31,7 @@ const MIME = {
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
   '.txt': 'text/plain; charset=utf-8'
 };
 
@@ -140,7 +141,10 @@ try {
       ...man.icons.map((i) => '/' + i.src),
       ...(man.shortcuts || []).flatMap((s) => (s.icons || []).map((i) => '/' + i.src)),
       '/icons/apple-touch-icon.png',
-      '/icons/favicon.ico'
+      '/icons/favicon.ico',
+      '/fonts/oxanium.woff2',
+      '/fonts/literata.woff2',
+      '/fonts/jetbrains-mono.woff2'
     ]);
     const results = [];
     for (const u of urls) {
@@ -150,30 +154,33 @@ try {
     }
     return { status: res.status, man, results };
   });
-  ok(assetCheck.status === 200 && assetCheck.man.id === '/omni-medikit/' && assetCheck.man.version === '1.4.0', 'manifest.json v1.4.0 avec id /omni-medikit/');
+  ok(assetCheck.status === 200 && assetCheck.man.id === '/omni-medikit/' && assetCheck.man.version === '1.5.0', 'manifest.json v1.5.0 avec id /omni-medikit/');
   ok(assetCheck.man.icons.some((i) => i.src === 'icons/icon-maskable-192.png' && i.purpose === 'maskable'), 'icon-maskable-192.png présente dans manifest.json');
-  ok(assetCheck.results.every((r) => r.status === 200 && r.bytes > 0), 'toutes les icônes (dont apple-touch-icon et favicon.ico) répondent HTTP 200 non vides');
+  ok(assetCheck.results.every((r) => r.status === 200 && r.bytes > 0), 'toutes les icônes et polices (.woff2) répondent HTTP 200 non vides');
 
-  // Service worker actif + pré-cache omni-medikit-1.4.0
+  // Service worker actif + pré-cache omni-medikit-1.5.0
   await page.waitForFunction(() => !!(navigator.serviceWorker && navigator.serviceWorker.controller), null, { timeout: 20000 });
   ok(true, 'service worker enregistré et actif (controller présent)');
 
   const swCache = await page.evaluate(async () => {
     const keys = await caches.keys();
-    const hasCache = keys.includes('omni-medikit-1.4.0');
-    const c = await caches.open('omni-medikit-1.4.0');
+    const hasCache = keys.includes('omni-medikit-1.5.0');
+    const c = await caches.open('omni-medikit-1.5.0');
     const reqs = await c.keys();
     const urls = reqs.map((r) => new URL(r.url).pathname);
     return { hasCache, urls };
   });
   ok(
     swCache.hasCache &&
+    swCache.urls.some((u) => u.endsWith('/fonts/oxanium.woff2')) &&
+    swCache.urls.some((u) => u.endsWith('/fonts/literata.woff2')) &&
+    swCache.urls.some((u) => u.endsWith('/fonts/jetbrains-mono.woff2')) &&
     swCache.urls.some((u) => u.endsWith('/js/theme-init.js')) &&
     swCache.urls.some((u) => u.endsWith('/icons/icon-maskable-192.png')) &&
     swCache.urls.some((u) => u.endsWith('/icons/apple-touch-icon.png')) &&
     swCache.urls.some((u) => u.endsWith('/index.html')) &&
     swCache.urls.some((u) => u.endsWith('/manifest.json')),
-    'pré-cache omni-medikit-1.4.0 contient tous les assets requis'
+    'pré-cache omni-medikit-1.5.0 contient tous les assets requis (dont polices)'
   );
 
   // Données de test + navigation des 8 vues sans [style]
@@ -188,7 +195,21 @@ try {
     const styleCount = await page.evaluate(() => document.querySelectorAll('[style]').length);
     ok(styleCount === 0, `zéro attribut [style] sur la vue ${vue}`);
   }
-  ok((await page.textContent('#version-app')) === 'v1.4.0', 'version affichée = v1.4.0 dans Réglages');
+  ok((await page.textContent('#version-app')) === 'v1.5.0', 'version affichée = v1.5.0 dans Réglages');
+
+  // Parcours E2E Constantes : 2 mesures -> courbe SVG sans attribut [style]
+  await page.click('button[data-vue="constantes"]');
+  for (const val of ['11/7', '12/8']) {
+    await page.click('#btn-ajout-constante');
+    await page.selectOption('#modal-corps select[name="profileId"]', 'e2e-1');
+    await page.selectOption('#modal-corps select[name="type"]', 'tension');
+    await page.fill('#modal-corps input[name="valeur"]', val);
+    await page.click('#modal-valider');
+    await page.waitForTimeout(150);
+  }
+  await page.waitForSelector('#liste-constantes svg.graphique', { timeout: 5000 });
+  const styleConstCount = await page.evaluate(() => document.querySelectorAll('[style]').length);
+  ok(styleConstCount === 0, 'courbe SVG des constantes rendue avec zéro attribut [style]');
 
   // Parcours E2E : création d'un traitement avec Matin + Soir et suivi par créneau
   await page.click('button[data-vue="traitements"]');
@@ -215,6 +236,65 @@ try {
   await page.waitForSelector('#panels button[data-action="basculer-moment"][data-moment="matin"][aria-pressed="false"]', { timeout: 5000 });
   ok((await page.getAttribute('#panels button[data-action="basculer-moment"][data-moment="matin"]', 'aria-pressed')) === 'false', 'créneau Matin décoché au second clic');
   await page.click('button[data-vue="reglages"]');
+
+  // Traitement futur (demain) accepté et modale de confirmation sans .modal-pied visible
+  await page.click('button[data-vue="traitements"]');
+  await page.click('#btn-ajout-traitement');
+  const demainISO = await page.evaluate(() => window.Logique.ajouterJours(window.Logique.aujourdhui(), 1));
+  await page.fill('#modal-corps input[name="name"]', 'Traitement Futur E2E');
+  await page.fill('#modal-corps input[name="startDate"]', demainISO);
+  await page.fill('#modal-corps input[name="endDate"]', demainISO);
+  await page.click('#modal-valider');
+  await page.waitForFunction(() => (document.querySelector('#liste-traitements')?.textContent || '').includes('Traitement Futur E2E'), null, { timeout: 5000 });
+  ok((await page.textContent('#liste-traitements')).includes('Traitement Futur E2E'), 'traitement avec date de début demain accepté');
+
+  await page.click('button[data-vue="reglages"]');
+  await page.click('#btn-demo');
+  await page.waitForSelector('#conf-ok', { state: 'visible' });
+  const modalPiedCache = await page.isHidden('.modal-pied');
+  ok(modalPiedCache, 'modale de confirmation masque .modal-pied (pas de bouton Enregistrer)');
+  await page.click('#conf-ok');
+  await page.waitForSelector('#btn-suppr-demo:not([hidden])', { timeout: 5000 });
+  await page.click('#btn-suppr-demo');
+  await page.waitForSelector('#conf-ok', { state: 'visible' });
+  await page.click('#conf-ok');
+  await page.waitForSelector('#btn-suppr-demo[hidden]', { state: 'attached', timeout: 5000 });
+  const contactsApresSupprDemo = await page.evaluate(async () => (await window.DB.tout('contacts')).length);
+  ok(contactsApresSupprDemo === 0, 'suppression des données démo supprime aussi Dr Martin (démo)');
+
+  // Export chiffré AES-GCM : modale mot de passe au clic quand coché
+  await page.click('button[data-vue="reglages"]');
+  await page.check('#opt-export-chiffre');
+  await page.click('#btn-exporter');
+  await page.waitForSelector('#modal-corps input[name="mdp1"]', { timeout: 5000 });
+  ok(await page.isVisible('#modal-corps input[name="mdp2"]'), 'export chiffré : modale mot de passe + confirmation ouverte');
+  await page.click('#modal-annuler');
+  await page.uncheck('#opt-export-chiffre');
+
+  // Verrouillage PBKDF2-SHA256 : activation, vérification en base, échec puis déverrouillage au rechargement
+  await page.click('#btn-verrou');
+  await page.waitForSelector('#modal-corps input[name="pin1"]', { timeout: 5000 });
+  await page.fill('#modal-corps input[name="pin1"]', '2468');
+  await page.fill('#modal-corps input[name="pin2"]', '2468');
+  await page.click('#modal-valider');
+  await page.waitForSelector('#btn-desactiver-verrou:not([hidden])', { timeout: 10000 });
+  const lockDb = await page.evaluate(() => window.DB.getSetting('lock', null));
+  ok(lockDb && lockDb.algo === 'PBKDF2-SHA256' && typeof lockDb.salt === 'string' && lockDb.salt.length === 32, 'verrouillage enregistré en PBKDF2-SHA256 avec sel aléatoire');
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForSelector('#verrou:not([hidden])', { timeout: 10000 });
+  await page.fill('#verrou-code', '9999');
+  await page.click('#verrou-ok');
+  await page.waitForFunction(() => (document.querySelector('#verrou-erreur')?.textContent || '').includes('incorrect'), null, { timeout: 10000 });
+  await page.fill('#verrou-code', '2468');
+  await page.click('#verrou-ok');
+  await page.waitForSelector('#verrou[hidden]', { state: 'attached', timeout: 10000 });
+  ok(true, 'écran de verrouillage bloque le mauvais PIN et déverrouille avec PBKDF2');
+  await page.click('button[data-vue="reglages"]');
+  await page.click('#btn-desactiver-verrou');
+  await page.waitForSelector('#modal-corps input[name="pinActuel"]', { timeout: 5000 });
+  await page.fill('#modal-corps input[name="pinActuel"]', '2468');
+  await page.click('#modal-valider');
+  await page.waitForSelector('#btn-desactiver-verrou[hidden]', { state: 'attached', timeout: 10000 });
 
   // QR code sous CSP stricte
   await page.click('#btn-qr-export');
@@ -262,7 +342,7 @@ try {
   // Cache exact vérifié AVANT fallback navigate -> index.html
   const manOffline = await page.goto(BASE + '/manifest.json', { waitUntil: 'load' });
   const manOfflineJson = await manOffline.json().catch(() => null);
-  ok(manOffline.status() === 200 && manOfflineJson && manOfflineJson.name === 'Omni-MediKit' && manOfflineJson.version === '1.4.0', 'navigation hors ligne vers /manifest.json sert le cache exact (JSON 200)');
+  ok(manOffline.status() === 200 && manOfflineJson && manOfflineJson.name === 'Omni-MediKit' && manOfflineJson.version === '1.5.0', 'navigation hors ligne vers /manifest.json sert le cache exact (JSON 200)');
 
   // Sonde 503 hors ligne pour ressource non mise en cache
   await page.goto(BASE + '/', { waitUntil: 'load' });
@@ -281,5 +361,5 @@ try {
   server.close();
 }
 if (echecs) { console.error('\n' + echecs + ' échec(s) E2E'); process.exit(1); }
-console.log('\nE2E OK : 0 requête externe, CSP stricte, SW 1.4.0 isolé + 503, QR, thèmes pré-paint.');
+console.log('\nE2E OK : 0 requête externe, CSP stricte, SW 1.5.0 isolé + 503, SVG, PBKDF2, QR, thèmes pré-paint.');
 process.exit(0);

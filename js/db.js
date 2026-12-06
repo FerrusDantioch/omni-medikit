@@ -1,3 +1,7 @@
+/* Omni-MediKit — © 2026 Ferrus Dantioch
+   Licence : Creative Commons BY-NC-ND 4.0 (texte complet dans le fichier LICENSE)
+   https://creativecommons.org/licenses/by-nc-nd/4.0/ */
+
 (function (root) {
   'use strict';
 
@@ -31,7 +35,8 @@
         }
       };
       req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
+      req.onerror = () => { dbPromise = null; reject(req.error); };
+      req.onblocked = () => { dbPromise = null; reject(new Error('Base de données bloquée par un autre onglet.')); };
     });
     return dbPromise;
   }
@@ -74,7 +79,12 @@
 
   async function parIndex(nom, indexNom, valeur) {
     const s = await store(nom, 'readonly');
-    if (!s.indexNames.contains(indexNom)) return tout(nom);
+    if (!s.indexNames.contains(indexNom)) {
+      const def = (INDEXES[nom] || []).find(([n]) => n === indexNom);
+      if (!def) return [];
+      const cle = def[1];
+      return (await tout(nom)).filter((x) => x && x[cle] === valeur);
+    }
     return reqVersPromise(s.index(indexNom).getAll(valeur));
   }
 
@@ -115,7 +125,7 @@
   async function creerSnapshot() {
     const data = {};
     for (const nom of STORES) data[nom] = await tout(nom);
-    const snap = { id: 'snap-' + Date.now(), date: new Date().toISOString(), data: data };
+    const snap = { id: 'snap-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6), date: new Date().toISOString(), data: data };
     await put(SNAPSHOT_STORE, snap);
     const liste = await listerSnapshots();
     for (const s of liste.slice(SNAPSHOT_MAX)) await supprimer(SNAPSHOT_STORE, s.id);
@@ -127,35 +137,40 @@
     return liste.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
   }
 
+  async function remplacerTousLesStores(data, libelle) {
+    for (const nom of STORES) {
+      if (!Array.isArray(data[nom])) throw new Error(libelle + ' invalide : section « ' + nom + ' » absente.');
+      for (const objet of data[nom]) {
+        if (!objet || typeof objet !== 'object' || typeof objet.id !== 'string' || !objet.id.trim()) {
+          throw new Error(libelle + ' invalide : enregistrement sans identifiant dans « ' + nom + ' ».');
+        }
+      }
+    }
+    const db = await ouvrir();
+    const tx = db.transaction(STORES, 'readwrite');
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('Transaction échouée.'));
+      tx.onabort = () => reject(tx.error || new Error('Transaction annulée.'));
+      for (const nom of STORES) {
+        const s = tx.objectStore(nom);
+        s.clear();
+        for (const objet of data[nom]) s.put(objet);
+      }
+    });
+  }
+
   async function restaurerSnapshot(id) {
     const snap = await obtenir(SNAPSHOT_STORE, id);
     if (!snap || !snap.data) throw new Error('Snapshot introuvable.');
-    for (const nom of STORES) {
-      if (!Array.isArray(snap.data[nom])) throw new Error('Snapshot invalide : section « ' + nom + ' » absente.');
-    }
-    for (const nom of STORES) await supprimerTout(nom);
-    for (const nom of STORES) {
-      for (const objet of snap.data[nom]) {
-        if (!objet || typeof objet.id !== 'string') throw new Error('Snapshot invalide : enregistrement sans identifiant dans « ' + nom + ' ».');
-        await put(nom, objet);
-      }
-    }
+    await remplacerTousLesStores(snap.data, 'Snapshot');
   }
 
   async function importerTout(json) {
     if (!json || json.app !== 'Omni-MediKit' || !json.data) {
       throw new Error('Fichier invalide : ce n\'est pas une exportation Omni-MediKit.');
     }
-    for (const nom of STORES) {
-      if (!Array.isArray(json.data[nom])) throw new Error('Fichier invalide : la section « ' + nom + ' » est absente.');
-    }
-    for (const nom of STORES) await supprimerTout(nom);
-    for (const nom of STORES) {
-      for (const objet of json.data[nom]) {
-        if (!objet || typeof objet.id !== 'string') throw new Error('Fichier invalide : enregistrement sans identifiant dans « ' + nom + ' ».');
-        await put(nom, objet);
-      }
-    }
+    await remplacerTousLesStores(json.data, 'Fichier');
   }
 
   const DB = {

@@ -1,3 +1,7 @@
+/* Omni-MediKit — © 2026 Ferrus Dantioch
+   Licence : Creative Commons BY-NC-ND 4.0 (texte complet dans le fichier LICENSE)
+   https://creativecommons.org/licenses/by-nc-nd/4.0/ */
+
 (function (root) {
   'use strict';
 
@@ -65,7 +69,7 @@
 
   function formaterDateHeure(iso) {
     const dt = new Date(iso);
-    if (isNaN(dt)) return iso;
+    if (isNaN(dt)) return String(iso || '');
     return formaterDateCourte(aujourdhui(dt)) + ' à ' + pad2(dt.getHours()) + 'h' + pad2(dt.getMinutes());
   }
 
@@ -186,7 +190,7 @@
     if (p.birthdate && estDateValide(p.birthdate) && p.birthdate > aujourdhui())
       erreurs.birthdate = 'La date de naissance doit être dans le passé.';
     const ec = p.emergencyContact || {};
-    if (ec.phone && !normaliserTel(ec.phone)) erreurs.ecPhone = 'Numéro de téléphone invalide.';
+    if (ec.phone && !/\d/.test(normaliserTel(ec.phone))) erreurs.ecPhone = 'Numéro de téléphone invalide.';
     return { ok: Object.keys(erreurs).length === 0, erreurs };
   }
 
@@ -194,7 +198,8 @@
     const erreurs = {};
     if (!t.name || !String(t.name).trim()) erreurs.name = 'Le nom du médicament est obligatoire.';
     if (!t.startDate || !estDateValide(t.startDate)) erreurs.startDate = 'Date de début invalide ou manquante.';
-    if (t.startDate && estDateValide(t.startDate) && t.startDate > aujourdhui() + 3650)
+    const maxDebut = ajouterJours(aujourdhui(), 3650);
+    if (t.startDate && estDateValide(t.startDate) && maxDebut && t.startDate > maxDebut)
       erreurs.startDate = 'Date de début trop éloignée.';
     if (!t.lifetime) {
       if (!t.endDate || !estDateValide(t.endDate)) erreurs.endDate = 'Date de fin invalide (ou coche « traitement à vie »).';
@@ -202,14 +207,21 @@
         erreurs.endDate = 'La date de fin doit être postérieure ou égale à la date de début.';
     }
     const f = t.frequency || {};
+    if (!['quotidien', 'fois', 'jours'].includes(f.type)) {
+      erreurs.frequence = 'Type de fréquence invalide.';
+    }
     if (f.type === 'fois') {
       const n = Number(f.foisParJour);
       if (!Number.isInteger(n) || n < 1 || n > 24) erreurs.frequence = 'Indique entre 1 et 24 prises par jour.';
     }
-    if (f.type === 'jours' && (!Array.isArray(f.jours) || !f.jours.length))
+    if (f.type === 'jours' && (!Array.isArray(f.jours) || !f.jours.length || !f.jours.every((j) => Number.isInteger(j) && j >= 1 && j <= 7)))
       erreurs.frequence = 'Coche au moins un jour de la semaine.';
     if (f.moments !== undefined && (!Array.isArray(f.moments) || f.moments.some((m) => typeof m !== 'string' || !MOMENTS.includes(m))))
       erreurs.frequence = 'Moments de prise invalides (matin, midi ou soir).';
+    if (t.stockInitial !== null && t.stockInitial !== undefined && t.stockInitial !== '') {
+      const s = Number(t.stockInitial);
+      if (!Number.isFinite(s) || s < 0) erreurs.stockInitial = 'Le stock initial doit être un nombre positif ou nul.';
+    }
     if (t.reminderTime && !/^([01]\d|2[0-3]):[0-5]\d$/.test(t.reminderTime))
       erreurs.reminderTime = 'Heure de rappel invalide (format HH:MM).';
     return { ok: Object.keys(erreurs).length === 0, erreurs };
@@ -229,7 +241,7 @@
   function validerContact(c) {
     const erreurs = {};
     if (!c.name || !String(c.name).trim()) erreurs.name = 'Le nom est obligatoire.';
-    if (c.phone && !normaliserTel(c.phone)) erreurs.phone = 'Numéro de téléphone invalide.';
+    if (c.phone && !/\d/.test(normaliserTel(c.phone))) erreurs.phone = 'Numéro de téléphone invalide.';
     return { ok: Object.keys(erreurs).length === 0, erreurs };
   }
 

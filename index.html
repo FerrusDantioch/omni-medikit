@@ -1,4 +1,9 @@
 <!DOCTYPE html>
+<!--
+  Omni-MediKit — © 2026 Ferrus Dantioch
+  Licence : Creative Commons BY-NC-ND 4.0 (texte complet dans le fichier LICENSE)
+  https://creativecommons.org/licenses/by-nc-nd/4.0/
+-->
 <html lang="fr" data-theme="charte">
 <head>
   <meta charset="utf-8">
@@ -239,6 +244,9 @@
       <div class="reglage">
         <h3>Données</h3>
         <p>Toutes les données (profils, traitements, prises, vaccins, contacts, constantes, réglages) sont stockées uniquement sur cet appareil, dans IndexedDB. Exporte-les en JSON pour une sauvegarde manuelle, ou réimporte une sauvegarde (chaque enregistrement est validé avant). Tu peux aussi ouvrir un fichier <span class="mono">.json</span> directement depuis le gestionnaire de fichiers de l’appareil, ou transférer les données vers un autre appareil par QR code.</p>
+        <div class="checks">
+          <label><input type="checkbox" id="opt-export-chiffre"> Protéger l'export JSON par mot de passe (chiffrement AES-GCM)</label>
+        </div>
         <div class="ligne">
           <button type="button" class="bouton" id="btn-exporter">Exporter en JSON</button>
           <label class="bouton secondaire" for="input-import">Importer un JSON…</label>
@@ -289,7 +297,7 @@
           <p>Omni-MediKit a été développée par <strong>Ferrus Dantioch</strong> avec l'aide de l'intelligence artificielle.</p>
         </div>
         <p>Découvrir mes autres projets : <a href="https://ferrusdantioch.github.io/omni-systeme/" target="_blank" rel="noopener">le portfolio omni-systeme (ferrusdantioch.github.io/omni-systeme)</a> · <a href="https://github.com/FerrusDantioch/omni-systeme" target="_blank" rel="noopener">dépôt GitHub omni-systeme</a>.</p>
-        <p>Code sous licence <strong>Creative Commons Attribution - Pas d'Utilisation Commerciale - Pas de Modification 4.0 International (CC BY-NC-ND 4.0 / Attribution-NonCommercial-NoDerivatives 4.0 International)</strong> (© 2026 Ferrus Dantioch) : attribution à Ferrus Dantioch, usage non commercial uniquement, pas d'œuvres dérivées ou modifiées sans autorisation — voir le fichier <span class="mono">LICENSE</span> du dépôt <a href="https://github.com/FerrusDantioch/omni-medikit" target="_blank" rel="noopener">omni-medikit</a>.</p>
+        <p>Code sous licence <strong>Creative Commons Attribution - Pas d'Utilisation Commerciale - Pas de Modification 4.0 International (CC BY-NC-ND 4.0 / Attribution-NonCommercial-NoDerivatives 4.0 International)</strong> (© 2026 Ferrus Dantioch) : attribution à Ferrus Dantioch, usage non commercial uniquement, pas d'œuvres dérivées ou modifiées sans autorisation — voir le fichier <span class="mono">LICENSE</span> du dépôt <a href="https://github.com/FerrusDantioch/omni-medikit" target="_blank" rel="noopener">omni-medikit</a>. Polices embarquées localement (<span class="mono">Oxanium</span>, <span class="mono">Literata</span>, <span class="mono">JetBrains Mono</span>) sous licence SIL Open Font License 1.1 (<span class="mono">fonts/POLICES-OFL.txt</span>).</p>
         <p>Contact : <a href="mailto:omni-systeme.choking513@passmail.net">omni-systeme.choking513@passmail.net</a></p>
         <p class="aide">Avertissement : Omni-MediKit est un outil de suivi personnel, pas un dispositif médical. En cas d'urgence, appelle le 15, le 18 ou le 112.</p>
       </div>

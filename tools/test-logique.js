@@ -88,6 +88,14 @@ v = L.validerTraitement({ name: 'X', startDate: '2026-03-01', endDate: '2026-03-
 ok(!v.ok && v.erreurs.frequence, 'moments avec valeur invalide rejeté');
 v = L.validerTraitement({ name: 'X', startDate: '2026-03-01', endDate: '2026-03-10', lifetime: false, frequency: { type: 'quotidien', moments: [1] } });
 ok(!v.ok && v.erreurs.frequence, 'moments avec valeur non-chaîne rejeté');
+v = L.validerTraitement({ name: 'X', startDate: L.ajouterJours(L.aujourdhui(), 1), endDate: L.ajouterJours(L.aujourdhui(), 5), lifetime: false, frequency: { type: 'quotidien' } });
+ok(v.ok, 'traitement avec date de début demain → ok');
+v = L.validerTraitement({ name: 'X', startDate: L.ajouterJours(L.aujourdhui(), 4000), endDate: '', lifetime: true, frequency: { type: 'quotidien' } });
+ok(!v.ok && v.erreurs.startDate, 'date de début > +10 ans → erreur startDate');
+v = L.validerTraitement({ name: 'X', startDate: '2026-03-01', endDate: '2026-03-10', lifetime: false, frequency: { type: 'invalide' } });
+ok(!v.ok && v.erreurs.frequence, 'fréquence de type inconnu → erreur');
+v = L.validerTraitement({ name: 'X', startDate: '2026-03-01', endDate: '2026-03-10', lifetime: false, frequency: { type: 'quotidien' }, stockInitial: -3 });
+ok(!v.ok && v.erreurs.stockInitial, 'stockInitial négatif → erreur stockInitial');
 v = L.validerProfil({ name: '  ', birthdate: '' });
 ok(!v.ok && v.erreurs.name, 'profil sans prénom → erreur');
 v = L.validerProfil({ name: 'Léa', birthdate: '2030-01-01' });
@@ -96,6 +104,8 @@ v = L.validerVaccin({ name: 'ROR', lastDate: '2026-03-01', reminderDate: '2026-0
 ok(!v.ok && v.erreurs.reminderDate, 'rappel avant injection → erreur');
 v = L.validerContact({ name: 'Dr Martin', phone: '' });
 ok(v.ok, 'contact sans téléphone → ok (téléphone facultatif)');
+v = L.validerContact({ name: 'Dr Test', phone: '+++' });
+ok(!v.ok && v.erreurs.phone, 'téléphone sans chiffre (+++) → erreur');
 
 console.log('Tutoiement des messages de validation :');
 v = L.validerTraitement({ name: 'X', startDate: '2026-03-01', endDate: '', lifetime: false, frequency: { type: 'quotidien' } });

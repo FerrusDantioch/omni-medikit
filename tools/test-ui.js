@@ -33,7 +33,15 @@ function makeStore(nom) {
 const dbStub = {
   objectStoreNames: { contains: () => false },
   createObjectStore: (nom) => { storeData(nom); return makeStore(nom); },
-  transaction(nom) { return { objectStore: () => makeStore(nom) }; }
+  transaction(noms) {
+    const tx = {
+      objectStore: (nom) => makeStore(nom),
+      set oncomplete(fn) { queueMicrotask(() => fn && fn()); },
+      set onerror(_) {},
+      set onabort(_) {}
+    };
+    return tx;
+  }
 };
 globalThis.indexedDB = {
   open: () => {
@@ -49,25 +57,76 @@ const ids = [...html.matchAll(/id="([^"]+)"/g)].map((m) => m[1]);
 const sections = [...html.matchAll(/<section class="vue" id="(vue-[a-z]+)"/g)].map((m) => m[1]);
 const navVues = [...html.matchAll(/<button type="button" data-vue="([a-z]+)"/g)].map((m) => m[1]);
 
-function makeEl(id) {
+function serialiserNoeud(n) {
+  if (n === null || n === undefined) return '';
+  if (typeof n === 'string') return n;
+  if (typeof n._text === 'string') return n._text;
+  const tag = n._tag || 'div';
+  if (n._rawHtml) return n._rawHtml;
+  const attrs = [];
+  if (n.className) attrs.push('class="' + n.className + '"');
+  for (const [k, v] of Object.entries(n.attrs || {})) attrs.push(k + '="' + v + '"');
+  for (const [k, v] of Object.entries(n.dataset || {})) {
+    const attr = 'data-' + k.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase());
+    attrs.push(attr + '="' + String(v) + '"');
+  }
+  const contenu = n.children && n.children.length ? n.children.map(serialiserNoeud).join('') : (n._textContent || '');
+  return '<' + tag + (attrs.length ? ' ' + attrs.join(' ') : '') + '>' + contenu + '</' + tag + '>';
+}
+
+function makeEl(id, tag) {
   const el = {
     id: id || '',
-    innerHTML: '', textContent: '', value: '', hidden: false, className: '',
+    _tag: tag || 'div',
+    _rawHtml: '',
+    _textContent: '',
+    _listeners: {},
+    value: '', hidden: false, className: '',
     dataset: {}, style: {}, attrs: {},
     classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
     children: [],
     setAttribute(k, v) { this.attrs[k] = String(v); },
     getAttribute(k) { return this.attrs[k]; },
     removeAttribute(k) { delete this.attrs[k]; },
-    addEventListener() {}, removeEventListener() {},
+    addEventListener(ev, fn) { (this._listeners[ev] || (this._listeners[ev] = [])).push(fn); },
+    removeEventListener(ev, fn) {
+      if (this._listeners[ev]) this._listeners[ev] = this._listeners[ev].filter((f) => f !== fn);
+    },
+    _trigger(ev, e) {
+      for (const fn of (this._listeners[ev] || [])) fn(e || { target: this, currentTarget: this });
+    },
+    append(...nodes) {
+      for (const n of nodes) {
+        if (n !== null && n !== undefined && n !== false) {
+          this.children.push(typeof n === 'string' ? { _text: n } : n);
+        }
+      }
+    },
     appendChild(c) { this.children.push(c); return c; },
-    remove() {}, focus() {}, click() {},
+    remove() {}, focus() {}, click() { this._trigger('click'); },
     closest() { return null; },
     querySelector() { return makeEl(); },
     querySelectorAll() { return []; },
     showModal() {}, close() {},
     elements: {}
   };
+  Object.defineProperty(el, 'textContent', {
+    get() {
+      if (this.children.length) return this.children.map((c) => (typeof c._text === 'string' ? c._text : c.textContent || '')).join('');
+      return this._textContent;
+    },
+    set(v) { this.children = []; this._rawHtml = ''; this._textContent = String(v ?? ''); },
+    enumerable: true
+  });
+  Object.defineProperty(el, 'innerHTML', {
+    get() {
+      if (this._rawHtml) return this._rawHtml;
+      if (this.children.length) return this.children.map(serialiserNoeud).join('');
+      return this._textContent;
+    },
+    set(v) { this.children = []; this._textContent = ''; this._rawHtml = String(v ?? ''); },
+    enumerable: true
+  });
   return el;
 }
 const elMap = {};
@@ -92,7 +151,9 @@ globalThis.document = {
   documentElement: { dataset: {}, setAttribute() {} },
   body: makeEl('body'),
   addEventListener() {},
-  createElement: () => makeEl(),
+  createElement: (tag) => makeEl('', tag || 'div'),
+  createElementNS: (_ns, tag) => makeEl('', tag || 'svg'),
+  createTextNode: (t) => ({ _text: String(t ?? '') }),
   querySelector(sel) {
     if (sel.startsWith('#')) return elMap[sel.slice(1)] || (elMap[sel.slice(1)] = makeEl(sel.slice(1)));
     return makeEl();
@@ -133,7 +194,7 @@ const DB = require(path.join(ROOT, 'js/db.js'));
   const today = globalThis.Logique.aujourdhui();
   await DB.put('treatments', { id: 't1', profileId: 'p1', name: 'Doliprane', dosage: '1 comprimé', startDate: today, endDate: globalThis.Logique.ajouterJours(today, 5), lifetime: false, frequency: { type: 'fois', foisParJour: 2 }, reminderTime: '08:00', stockInitial: 20, stockUnite: 'comprimés', note: '', createdAt: today });
   await DB.put('treatments', { id: 't2', profileId: 'p1', name: 'Levothyrox', dosage: '50 µg', startDate: '2025-01-01', endDate: '', lifetime: true, frequency: { type: 'quotidien' }, note: '', createdAt: '2025-01-01' });
-  await DB.put('treatments', { id: 't3', profileId: 'p2', name: 'Ventoline', dosage: '', startDate: today, endDate: globalThis.Logique.ajouterJours(today, 20), lifetime: false, frequency: { type: 'jours', jours: [1, 3, 5] }, note: '', createdAt: today });
+  await DB.put('treatments', { id: 't3', profileId: 'p2', name: 'Ventoline', dosage: '', startDate: today, endDate: globalThis.Logique.ajouterJours(today, 20), lifetime: false, frequency: { type: 'jours', jours: [((globalThis.Logique.jourSemaine(today)) % 7) + 1] }, note: '', createdAt: today });
   await DB.put('treatments', { id: 't4', profileId: 'p1', name: 'Amoxicilline', dosage: '500 mg', startDate: today, endDate: globalThis.Logique.ajouterJours(today, 6), lifetime: false, frequency: { type: 'quotidien', moments: ['matin', 'midi', 'soir'] }, stockInitial: 10, stockUnite: 'gélules', note: '', createdAt: today });
   await DB.put('treatments', { id: 't5', profileId: 'p2', name: 'Vitamine D', dosage: '1 goutte', startDate: today, endDate: globalThis.Logique.ajouterJours(today, 10), lifetime: false, frequency: { type: 'quotidien', moments: ['matin', 'soir'] }, note: '', createdAt: today });
   await DB.put('doses', { id: 'd1', treatmentId: 't1', profileId: 'p1', date: today, time: '08:00', takenAt: new Date().toISOString(), note: '' });
@@ -144,7 +205,9 @@ const DB = require(path.join(ROOT, 'js/db.js'));
   await DB.put('vaccines', { id: 'v1', profileId: 'p1', name: 'ROR', lastDate: '2025-06-01', reminderDate: globalThis.Logique.ajouterJours(today, 10), note: '' });
   await DB.put('contacts', { id: 'c1', profileId: '', name: 'Dr Martin', specialty: 'Médecin traitant', phone: '01 23 45 67 89', address: '12 rue de la Santé', note: '' });
   await DB.put('contacts', { id: 'c2', profileId: 'p1', name: 'Dr Petit', specialty: 'Pédiatre', phone: '0611223344', address: '', note: '' });
-  await DB.put('constantes', { id: 'k1', profileId: 'p1', type: 'tension', valeur: '11/7', date: today, heure: '08:30', note: '' });
+  await DB.put('constantes', { id: 'k1', profileId: 'p1', type: 'tension', valeur: '11/7', date: globalThis.Logique.ajouterJours(today, -1), heure: '08:30', note: '' });
+  await DB.put('constantes', { id: 'k3', profileId: 'p1', type: 'tension', valeur: '12/8', date: today, heure: '08:30', note: '' });
+  await DB.put('constantes', { id: 'k2', profileId: 'p1', type: 'poids', valeur: '42', date: today, heure: '09:00', note: '' });
   await DB.setSetting('theme', 'charte');
   await DB.setSetting('profilActif', 'p1');
   await DB.setSetting('duo', { mode: 'duo', a: 'p1', b: 'p2' });
@@ -161,7 +224,7 @@ const DB = require(path.join(ROOT, 'js/db.js'));
   const duo = $('panels-duo').innerHTML;
   ok(duo.includes('Léa') && duo.includes('Marc'), 'mode duo: deux panneaux rendus');
   ok(duo.includes('Doliprane') && duo.includes('Levothyrox'), 'traitements de Léa rendus');
-  ok(duo.includes('Ventoline'), 'traitement de Marc rendu');
+  ok(duo.includes('Ventoline') && !duo.includes('0/0'), 'traitement non programmé ce jour sans bouton 0/0');
   ok(duo.includes('Pris ✓'), 'bouton Pris présent');
   ok(duo.includes('1/2'), 'compteur de prises 1/2 affiché');
   ok(duo.includes('Amoxicilline') && duo.includes('Tous les jours — Matin, Midi, Soir'), 'traitement avec moments rendu avec description complète');
@@ -180,16 +243,19 @@ const DB = require(path.join(ROOT, 'js/db.js'));
   const urg = $('liste-urgences').innerHTML;
   for (const n of ['tel:15', 'tel:17', 'tel:18', 'tel:112', 'tel:114', 'sms:114']) ok(urg.includes(n), 'urgence ' + n + ' présente');
   ok($('contacts-urgence').innerHTML.includes('Appeler') || $('contacts-urgence').innerHTML.includes('SMS'), 'contacts d’urgence par personne rendus');
-  ok($('info-donnees').textContent.includes('2 profil(s)'), 'compteurs réglages: ' + $('info-donnees').textContent);
+  ok($('info-donnees').textContent.includes('2 profil(s)') && $('info-donnees').textContent.includes('constante(s)'), 'compteurs réglages (dont constantes): ' + $('info-donnees').textContent);
   ok($('panels').hidden === true && $('panels-duo').hidden === false, 'bascule solo/duo cohérente');
   ok(sectionEls.find((s) => s.id === 'vue-accueil').hidden === false, 'vue accueil visible');
   ok($('toast') !== undefined, 'toast présent');
   ok($('bandeau-mise-a-jour').hidden === true, 'bandeau mise à jour caché sans nouvelle version');
-  ok($('version-app').textContent === 'v1.4.0', 'version affichée: ' + $('version-app').textContent);
+  ok($('version-app').textContent === 'v1.5.0', 'version affichée: ' + $('version-app').textContent);
   ok(duo.includes('Allergies') && duo.includes('Arachides') && duo.includes('crise allergique'), 'alerte allergies + crise affichée dans le panneau');
   ok(duo.includes('stock : <strong>19'), 'stock décompté (20 - 1 prise = 19): ' + (duo.match(/stock : <strong>\d+/) || ['?'])[0]);
   ok(duo.includes('Observance sur 7 jours'), 'observance 7 j affichée');
   ok($('liste-constantes').innerHTML.includes('Tension') && $('liste-constantes').innerHTML.includes('11/7'), 'onglet Constantes rendu (tension 11/7)');
+  $('filtre-constantes').value = 'p1';
+  $('filtre-constantes')._trigger('change');
+  ok($('liste-constantes').innerHTML.includes('<svg class="graphique"') && $('liste-constantes').innerHTML.includes('polyline'), 'graphique SVG des constantes rendu pour un profil avec >= 2 mesures');
   ok($('liste-snapshots').innerHTML.includes('Restaurer'), 'snapshot auto créé au démarrage et listé');
   ok(html.includes('data-vue="constantes"') && html.includes('id="fiche-impression"'), 'onglet Constantes + fiche d’impression présents');
   ok(html.includes('verrou-urgence') && html.includes('urgence-verrou-corps'), 'accès urgence sans code sur l’écran de verrouillage');
@@ -199,7 +265,7 @@ const DB = require(path.join(ROOT, 'js/db.js'));
   ok(html.includes('id="recherche-traitements"') && html.includes('id="recherche-contacts"'), 'champs de recherche présents');
   ok(html.includes('id="opt-rappels"') && html.includes('id="btn-verrou"'), 'blocs Rappels et Verrouillage présents');
   const man = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
-  ok(man.version === '1.4.0' && man.id === '/omni-medikit/' && Array.isArray(man.shortcuts) && man.shortcuts.length === 2, 'manifest v1.4.0 + id + 2 raccourcis');
+  ok(man.version === '1.5.0' && man.id === '/omni-medikit/' && Array.isArray(man.shortcuts) && man.shortcuts.length === 2, 'manifest v1.5.0 + id + 2 raccourcis');
   ok(Array.isArray(man.file_handlers) && man.share_target, 'file_handlers + share_target présents');
   ok(man.icons.some((i) => i.sizes === '384x384'), 'icône 384 présente');
   ok(man.icons.some((i) => i.src === 'icons/icon-maskable-192.png' && i.sizes === '192x192' && i.purpose === 'maskable'), 'icône maskable 192 présente dans manifest');
@@ -216,6 +282,17 @@ const DB = require(path.join(ROOT, 'js/db.js'));
   const appJs = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
   ok(!/\sstyle\s*=/i.test(appJs), 'zéro attribut style= dans js/app.js');
   ok(appJs.includes('id="bloc-moments"') && appJs.includes('name="moment-') && appJs.includes('basculer-moment'), 'formulaire et suivi par créneaux présents dans js/app.js');
+  ok(appJs.includes('PBKDF2-SHA256') && appJs.includes('AES-GCM') && appJs.includes('GZ1:') && appJs.includes('creerGraphiqueConstante'), 'js/app.js v1.5.0 : PBKDF2, AES-GCM, QR gzip, graphiques SVG');
+  ok(html.includes('id="opt-export-chiffre"'), 'case export JSON chiffré présente dans index.html');
+  for (const f of ['fonts/oxanium.woff2', 'fonts/literata.woff2', 'fonts/jetbrains-mono.woff2', 'fonts/POLICES-OFL.txt']) {
+    ok(fs.existsSync(path.join(ROOT, f)), 'police locale présente : ' + f);
+  }
+  const css = fs.readFileSync(path.join(ROOT, 'css/style.css'), 'utf8');
+  for (const f of ['index.html', 'css/style.css', 'sw.js', 'js/theme-init.js', 'js/logique.js', 'js/db.js', 'js/app.js']) {
+    const contenu = fs.readFileSync(path.join(ROOT, f), 'utf8');
+    ok(contenu.includes('BY-NC-ND 4.0') && contenu.includes('Ferrus Dantioch'), 'en-tête CC BY-NC-ND 4.0 présent dans ' + f);
+  }
+  ok(css.includes('@font-face') && css.includes('../fonts/oxanium.woff2'), 'polices locales @font-face déclarées dans css/style.css');
   const exportTest = await DB.exporterTout();
   const t4Exp = exportTest.data.treatments.find((x) => x.id === 't4');
   const d2Exp = exportTest.data.doses.find((x) => x.id === 'd2');
@@ -228,7 +305,13 @@ const DB = require(path.join(ROOT, 'js/db.js'));
   const texteVisible = html.replace(/<[^>]+>/g, ' ');
   ok(!/\b(?<!rendez-)vous\b|\bvotre\b|\bvos\b|\b(ouvrez|entrez|gérez|configurez|choisissez|exportez|réimportez|activez|protégez|touchez|appelez)\b/i.test(texteVisible), 'tutoiement respecté dans index.html');
   ok(html.includes('CC BY-NC-ND 4.0') && html.includes('Ferrus Dantioch') && html.includes('omni-systeme.choking513@passmail.net'), 'mentions licence CC BY-NC-ND 4.0, Ferrus Dantioch et contact présentes');
-  ok(sw.includes("VERSION = '1.4.0'") && sw.includes('caches.open(CACHE)') && sw.includes('503') && sw.includes('js/theme-init.js') && sw.includes('icons/icon-maskable-192.png') && sw.includes('icons/apple-touch-icon.png'), 'sw.js v1.4.0 durci (caches.open, 503, assets complets)');
+  ok(sw.includes("VERSION = '1.5.0'") && sw.includes('caches.open(CACHE)') && sw.includes('503') && sw.includes('self.registration.scope') && sw.includes('fonts/oxanium.woff2') && sw.includes('js/theme-init.js') && sw.includes('icons/icon-maskable-192.png') && sw.includes('icons/apple-touch-icon.png'), 'sw.js v1.5.0 durci (caches.open, scope, polices, 503, assets complets)');
+  const mauvaisImport = JSON.parse(JSON.stringify(exportTest));
+  mauvaisImport.data.profiles.push({ id: '', name: 'Invalide' });
+  let importRejete = false;
+  try { await DB.importerTout(mauvaisImport); } catch (e) { importRejete = true; }
+  const profilsApresEchec = await DB.tout('profiles');
+  ok(importRejete && profilsApresEchec.length === 2, 'DB.importerTout invalide rejette sans vider les données existantes');
   const db = fs.readFileSync(path.join(ROOT, 'js/db.js'), 'utf8');
   ok(db.includes('DB_VERSION = 3') && db.includes('byTreatment') && db.includes('SNAPSHOT_STORE'), 'db.js v3 : index + snapshots');
   ok(html.includes('btn-mise-a-jour') && html.includes('btn-verifier-maj'), 'boutons « Mettre à jour » présents (bandeau + réglages)');
